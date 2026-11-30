@@ -3745,6 +3745,13 @@ window.openVentaModal=async function(tipo, ventaId){
           genero:'',talla:'',color:'',material:'',tipoPrenda:'',tipoPrendaOtro:'',tipoGorra:'',tipoGorraOtro:'',marca:'',tintaBlanca:0,tintaColor:0,multiTG:false,desglose:[],
           ...it
         }));
+        // Ventas creadas desde Pedidos Diarios traían el género/talla con SU vocabulario
+        // (Caballero, CH, G…) y el formulario se veía vacío: se traducen al abrir.
+        { const GM={'Caballero':'Hombre','Dama':'Mujer','Niño':'Niño / Niña','Niña':'Niño / Niña','Pañalero Bebé':'Bebé'};
+          const TM={'CH':'S','G':'L','XXL':'2XL','XXXL':'3XL'};
+          window._ventaItems.forEach(x=>{
+            if(GM[x.genero]){ if(x.genero==='Pañalero Bebé') x.tipo='Pañalero'; else if(TM[x.talla]) x.talla=TM[x.talla]; x.genero=GM[x.genero]; }
+          }); }
       } else {
         // Venta vieja sin campo items — construir uno desde datos legacy
         const precioUnit=+v.precio||0;
@@ -5699,7 +5706,7 @@ async function revertirEfectosDevolucion(ventaId, dev){
       const sn=await getDoc(ref);
       if(!sn.exists()) continue;
       const nueva=Math.max(0,(+sn.data().cantidad||0)-(+a.cantidad||0));
-      if(a.creado && nueva===0) await deleteDoc(ref);
+      if(nueva===0) await deleteDoc(ref);
       else await setDoc(ref,{cantidad:nueva},{merge:true});
     }catch(e){ console.error('Revertir inventario:',e); }
   }
