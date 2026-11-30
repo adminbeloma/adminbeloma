@@ -677,6 +677,29 @@ function refrescarTallaYColorFila(tr, prefijo){
   const otro = tr.querySelector("."+prefijo+"color-otro");
   if(otro && colorSel.value !== "Otro"){ otro.style.display = "none"; otro.value = ""; }
 }
+// Código de modelo Yazbek → género: la primera letra lo dice (C=Caballero,
+// D=Dama, N=Niño, J=Juvenil). Al elegir el modelo en un renglón se llena solo.
+function generoDeModeloPD(marca, modelo){
+  if(!/yazbek/i.test(marca||"")) return "";
+  const m = String(modelo||"").trim().toUpperCase().match(/^([CDNJ])\d{4}$/);
+  return m ? {C:"Caballero", D:"Dama", N:"Niño", J:"Juvenil"}[m[1]] : "";
+}
+function aplicarGeneroDeModelo(id, pref){
+  const tr = document.getElementById(id) || null;
+  if(!tr) return;
+  const mSel = tr.querySelector("."+pref+"marca").value;
+  const marca = mSel === "Otro" ? tr.querySelector("."+pref+"marca-otro").value.trim() : mSel;
+  const moSel = tr.querySelector("."+pref+"modelo").value;
+  const modelo = moSel === "Otro" ? tr.querySelector("."+pref+"modelo-otro").value.trim() : moSel;
+  const g = generoDeModeloPD(marca, modelo);
+  if(!g) return;
+  const gSel = tr.querySelector("."+pref+"genero");
+  if(gSel.value !== g){
+    gSel.value = g;
+    refrescarTallaYColorFila(tr, pref);
+    if(typeof revisarInventarioAlCapturar === "function" && pref !== "ed-it-"){ try{ revisarInventarioAlCapturar(id, pref); }catch(e){} }
+  }
+}
 function opcionesMarca(marcaActual){ return MARCAS_DISPONIBLES.map(m=>`<option value="${m}"${m===marcaActual?' selected':''}>${m}</option>`).join(""); }
 
 /* ---------- captura rápida de nuevos pedidos, directo en "Pedidos de hoy" ---------- */
@@ -735,7 +758,7 @@ function actualizarVisibilidadNuevosHoy(){
 function onGeneroFilaChangeNH(id){ refrescarTallaYColorFila(document.getElementById(id), "nh-"); }
 function onColorFilaChangeNH(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".nh-color").value === "Otro"; const otroInput = tr.querySelector(".nh-color-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); }
 function onMarcaFilaChangeNH(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".nh-marca").value === "Otro"; const otroInput = tr.querySelector(".nh-marca-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); const marcaActual = esOtro ? otroInput.value.trim() : tr.querySelector(".nh-marca").value; tr.querySelector(".nh-modelo").innerHTML = opcionesModelo(marcaActual, ""); tr.querySelector(".nh-modelo-otro").style.display = "none"; }
-function onModeloFilaChangeNH(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".nh-modelo").value === "Otro"; const otroInput = tr.querySelector(".nh-modelo-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); }
+function onModeloFilaChangeNH(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".nh-modelo").value === "Otro"; const otroInput = tr.querySelector(".nh-modelo-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); aplicarGeneroDeModelo(id, "nh-"); }
 
 /* ---------- Protección contra doble guardado ----------
    Una tanda grande tarda varios segundos (cada renglón pide folio, descuenta
@@ -922,7 +945,7 @@ function onCanalFilaChange(id){
 }
 function onColorFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".it-color").value === "Otro"; const otroInput = tr.querySelector(".it-color-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); }
 function onMarcaFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".it-marca").value === "Otro"; const otroInput = tr.querySelector(".it-marca-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); const marcaActual = esOtro ? otroInput.value.trim() : tr.querySelector(".it-marca").value; tr.querySelector(".it-modelo").innerHTML = opcionesModelo(marcaActual, ""); tr.querySelector(".it-modelo-otro").style.display = "none"; }
-function onModeloFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".it-modelo").value === "Otro"; const otroInput = tr.querySelector(".it-modelo-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); }
+function onModeloFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".it-modelo").value === "Otro"; const otroInput = tr.querySelector(".it-modelo-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); aplicarGeneroDeModelo(id, "it-"); }
 
 function leerItems(){
   const filas = document.querySelectorAll("#itemsBody tr");
@@ -1078,9 +1101,14 @@ function cancelarPedidoExistente(){
    - NO descuenta inventario: eso ya lo hace Pedidos Diarios al guardar. */
 function esCanalML(c){ return /^mercado\s*libre$/i.test((c||"").toString().trim()); }
 function itemDeVentaML(it){
+  // Pedidos Diarios y adminbeloma usan vocabularios distintos (Caballero→Hombre,
+  // CH→S, G→L…). Se traduce aquí; si no, el Género/Talla de la venta se veía vacío.
+  const mg = GENERO_PD_A_PLAYERAS[it.genero] || {genero:it.genero||'', tipo:'Playera'};
+  const tallaPD = String(it.talla||'');
+  const tallaV = mg.tipo==='Pañalero' ? tallaPD : (TALLA_PD_A_PLAYERAS[tallaPD]||tallaPD);
   return {
-    tipo:'Playera', genero:it.genero||'', talla:String(it.talla||''), color:String(it.color||''),
-    material:'', tipoPrenda:'', tipoPrendaOtro:'', tipoGorra:'', tipoGorraOtro:'',
+    tipo:mg.tipo, genero:mg.genero, talla:tallaV, color:String(it.color||''),
+    material:'', tipoPrenda:(/^C0310$/i.test(String(it.modelo||'').trim())?'Sin mangas':''), tipoPrendaOtro:'', tipoGorra:'', tipoGorraOtro:'',
     marca:it.marca||'Yazbek', modelo:it.modelo||'', descripcion:String(it.descripcion||''),
     proceso:'DTG', cantidad:+it.cantidad||1, precio:0, tintaBlanca:0, tintaColor:0, multiTG:false, desglose:[]
   };
@@ -1531,6 +1559,14 @@ async function cargarInventario(){
     inventarioCache = [];
     snap.forEach(doc=> inventarioCache.push({id:doc.id, ...doc.data()}));
     inventarioCache.sort((a,b)=> (a.descripcion||"").localeCompare(b.descripcion||""));
+    // Limpieza: lo que ya estaba en 0 piezas también se quita.
+    const vacios = inventarioCache.filter(i=>(+i.cantidad||0)<=0);
+    if(vacios.length){
+      try{
+        for(const v of vacios) await borrarItemInventarioVacio(v);
+        mostrarMsg(`🧹 Se quitaron ${vacios.length} registro(s) que estaban en 0 piezas.`, "ok");
+      }catch(e){ console.error("Limpieza de inventario en 0:", e); }
+    }
     llenarFiltrosInventario();
     renderInventario();
   }catch(err){
@@ -1547,6 +1583,23 @@ function llenarFiltrosInventario(){
   selG.innerHTML = `<option value="">Todos</option>` + generos.map(g=>`<option value="${g}">${g}</option>`).join("");
   selT.innerHTML = `<option value="">Todas</option>` + tallas.map(t=>`<option value="${t}">${t}</option>`).join("");
   selG.value = vG; selT.value = vT;
+}
+
+// Un diseño/talla que llega a 0 piezas se borra solo del inventario. Si ese
+// registro tenía la única foto del diseño, la foto pasa a otra talla del mismo
+// diseño para no perderla.
+async function borrarItemInventarioVacio(item){
+  const d = normDescripcion(item.descripcion);
+  if(item.foto){
+    const mismos = inventarioCache.filter(x=>x.id!==item.id && normDescripcion(x.descripcion)===d);
+    if(mismos.length && !mismos.some(x=>x.foto)){
+      await db.collection(COL_INVENTARIO).doc(mismos[0].id).update({foto:item.foto});
+      mismos[0].foto = item.foto;
+    }
+  }
+  await db.collection(COL_INVENTARIO).doc(item.id).delete();
+  const k = inventarioCache.findIndex(x=>x.id===item.id);
+  if(k!==-1) inventarioCache.splice(k,1);
 }
 
 // Foto del diseño: la propia de la fila, o la de otra talla del MISMO diseño
@@ -1749,11 +1802,17 @@ window.guardarInventarioManual = async function(){
     // nada ni se busca coincidencia con otro diseño) — así se puede corregir
     // una cantidad mal capturada, como en este caso.
     const data = {genero, talla: normTalla(talla), color: color||"", descripcion, cantidad, foto};
-    await db.collection(COL_INVENTARIO).doc(idEditando).update(data);
     const idx = inventarioCache.findIndex(i=>i.id===idEditando);
-    if(idx!==-1) inventarioCache[idx] = {...inventarioCache[idx], ...data};
-    mostrarMsg("✅ Diseño actualizado.", "ok");
+    if(cantidad===0){
+      await borrarItemInventarioVacio({...(idx!==-1?inventarioCache[idx]:{}), ...data, id:idEditando});
+      mostrarMsg("🗑 Quedó en 0 piezas: se quitó del inventario.", "ok");
+    } else {
+      await db.collection(COL_INVENTARIO).doc(idEditando).update(data);
+      if(idx!==-1) inventarioCache[idx] = {...inventarioCache[idx], ...data};
+      mostrarMsg("✅ Diseño actualizado.", "ok");
+    }
   } else {
+    if(cantidad===0){ mostrarMsg("Con 0 piezas no se agrega nada al inventario.", "error"); return; }
     const clave = claveInventario(genero, talla, descripcion);
     const existente = inventarioCache.find(i=>claveInventario(i.genero,i.talla,i.descripcion)===clave);
     if(existente){
@@ -1949,10 +2008,17 @@ window.revisarInventarioAlCapturar = async function(trId, prefijo){
   const descontar = confirm(`🎯 Tienes "${match.descripcion}" talla ${match.talla} en tu inventario (quedan ${match.cantidad} pieza(s)).\n\n¿Descontar 1 pieza del inventario para este pedido?\n\n(Esta pieza ya está impresa — al confirmar, NO se le va a descontar además una playera en blanco, porque no se va a imprimir una nueva).`);
   if(!descontar){ tr.dataset.desdeInventarioImpreso=''; return; }
   const nuevaCant = Math.max(0, (+match.cantidad||0) - 1);
-  await db.collection(COL_INVENTARIO).doc(match.id).update({cantidad: nuevaCant});
-  match.cantidad = nuevaCant;
+  if(nuevaCant===0){
+    await borrarItemInventarioVacio(match);
+    if(document.getElementById("invBody")){ try{ llenarFiltrosInventario(); renderInventario(); }catch(e){} }
+  } else {
+    await db.collection(COL_INVENTARIO).doc(match.id).update({cantidad: nuevaCant});
+    match.cantidad = nuevaCant;
+  }
   tr.dataset.desdeInventarioImpreso='1';
-  mostrarMsg(`📦 Se descontó 1 pieza de "${match.descripcion}" (quedan ${nuevaCant}) — no se toca la playera en blanco.`, "ok");
+  mostrarMsg(nuevaCant===0
+    ? `📦 Se descontó la última pieza de "${match.descripcion}" talla ${match.talla}: se quitó del inventario — no se toca la playera en blanco.`
+    : `📦 Se descontó 1 pieza de "${match.descripcion}" (quedan ${nuevaCant}) — no se toca la playera en blanco.`, "ok");
 };
 
 // Carga el inventario en silencio (sin tocar la tabla de la pestaña
@@ -2233,7 +2299,7 @@ function edAgregarFilaItem(){ edRenderFilaItem(null); }
 function edOnGeneroFilaChange(id){ refrescarTallaYColorFila(document.getElementById(id), "ed-it-"); }
 function edOnColorFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".ed-it-color").value === "Otro"; const otroInput = tr.querySelector(".ed-it-color-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); }
 function edOnMarcaFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".ed-it-marca").value === "Otro"; const otroInput = tr.querySelector(".ed-it-marca-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); const marcaActual = esOtro ? otroInput.value.trim() : tr.querySelector(".ed-it-marca").value; tr.querySelector(".ed-it-modelo").innerHTML = opcionesModelo(marcaActual, ""); tr.querySelector(".ed-it-modelo-otro").style.display = "none"; }
-function edOnModeloFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".ed-it-modelo").value === "Otro"; const otroInput = tr.querySelector(".ed-it-modelo-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); }
+function edOnModeloFilaChange(id){ const tr = document.getElementById(id); const esOtro = tr.querySelector(".ed-it-modelo").value === "Otro"; const otroInput = tr.querySelector(".ed-it-modelo-otro"); otroInput.style.display = esOtro ? "block" : "none"; if(esOtro) otroInput.focus(); aplicarGeneroDeModelo(id, "ed-it-"); }
 function edLeerItems(){
   const filas = document.querySelectorAll("#ed-items-body tr");
   const items = [];
@@ -2488,16 +2554,20 @@ async function exportarExcel(origen){
   const lineas = [];
   listaOrdenada.forEach(p=>{
     (p.items||[]).forEach(it=>{
-      lineas.push({
-        folio: p.folio || "(sin folio)",
-        talla: TALLA_EXPORT[it.talla] || (it.talla||"").toUpperCase(),
-        color: (it.color||"").toUpperCase(),
-        genero: GENERO_EXPORT[it.genero] || (it.genero||"").toUpperCase(),
-        descripcion: (it.descripcion||"").toUpperCase(),
-        cliente: p.cliente || "",
-        canal: p.canal || "",
-        piezasPaquete: p.piezasPaquete || 0
-      });
+      // Una línea del Excel por CADA pieza: si la cantidad es 2, salen 2 renglones iguales.
+      const copias = Math.max(1, parseInt(it.cantidad) || 1);
+      for(let c = 0; c < copias; c++){
+        lineas.push({
+          folio: p.folio || "(sin folio)",
+          talla: TALLA_EXPORT[it.talla] || (it.talla||"").toUpperCase(),
+          color: (it.color||"").toUpperCase(),
+          genero: GENERO_EXPORT[it.genero] || (it.genero||"").toUpperCase(),
+          descripcion: (it.descripcion||"").toUpperCase(),
+          cliente: p.cliente || "",
+          canal: p.canal || "",
+          piezasPaquete: p.piezasPaquete || 0
+        });
+      }
     });
   });
   if(lineas.length === 0){ mostrarMsg("No hay prendas para exportar.", "error"); return; }
