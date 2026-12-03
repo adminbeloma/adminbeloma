@@ -2169,12 +2169,22 @@ window.onFotoFila = function(inp){
 // Sube la foto elegida en el renglón (si hay) y devuelve su URL; si no eligió
 // una nueva, conserva la que ya tenía (al editar). Si la subida falla, lanza
 // error y el renglón NO se guarda (se queda en pantalla para reintentar).
+const _subidasFotoFila = new Map();
 async function fotoDeRenglon(tr, pref){
   const inp = tr && tr.querySelector("."+pref+"-foto");
   const f = inp && inp.files && inp.files[0];
   if(!f) return (tr && tr.dataset.foto) || "";
   let url;
-  try{ url = await subirFotoInv(f); }
+  try{
+    // Si el mismo archivo está en varios renglones (mismo diseño), se sube UNA sola vez.
+    const kf = `${f.name}|${f.size}|${f.lastModified}`;
+    if(!_subidasFotoFila.has(kf)){
+      const pr = subirFotoInv(f);
+      _subidasFotoFila.set(kf, pr);
+      pr.catch(()=>_subidasFotoFila.delete(kf));
+    }
+    url = await _subidasFotoFila.get(kf);
+  }
   catch(e){ throw new Error("no se pudo subir la foto ("+e.message+")"); }
   // Se aprende: la próxima vez que se capture este diseño, la foto sale sola.
   const descFila = tr.querySelector("."+pref+"-desc")?.value;
@@ -2260,6 +2270,32 @@ window.autoFotoFila = async function(id, pref){
   const inp = tr.querySelector("."+pref+"-foto");
   if(inp && inp.files && inp.files[0]) return;                 // eligió una foto a mano
   if(tr.dataset.foto && tr.dataset.fotoAuto!=="1") return;     // ya traía una (edición)
+  const im0 = tr.querySelector(".foto-mini");
+  // 1) Otro renglón de ESTA captura (aún sin guardar) con el mismo diseño y una foto
+  //    ya elegida: se reutiliza (el archivo todavía no está en la biblioteca).
+  const descAqui = tr.querySelector("."+pref+"-desc")?.value;
+  if(descAqui && descAqui.trim()){
+    const otras = [...document.querySelectorAll("#itemsBody tr, #nuevosHoyBody tr")].filter(o=>o!==tr);
+    for(const o of otras){
+      const od = o.querySelector(".it-desc, .nh-desc");
+      if(!od || !disenoCoincide(od.value, descAqui)) continue;
+      const of = o.querySelector(".it-foto, .nh-foto");
+      const archivo = of && of.files && of.files[0];
+      if(archivo && inp){
+        try{
+          const dt = new DataTransfer(); dt.items.add(archivo); inp.files = dt.files;
+          tr.dataset.foto = ""; tr.dataset.fotoAuto = "";
+          if(im0){ im0.src = URL.createObjectURL(archivo); im0.style.display = "inline-block"; }
+          return;
+        }catch(e){ /* si el navegador no lo permite, se sigue con la búsqueda normal */ }
+      } else if(o.dataset.foto){
+        tr.dataset.foto = o.dataset.foto; tr.dataset.fotoAuto = "1";
+        if(im0){ im0.src = o.dataset.foto; im0.style.display = "inline-block"; }
+        return;
+      }
+    }
+  }
+  // 2) Biblioteca de fotos por diseño, inventario y pedidos ya guardados
   const url = await buscarFotoDiseno(tr.querySelector("."+pref+"-desc")?.value);
   const im = tr.querySelector(".foto-mini");
   if(url){
