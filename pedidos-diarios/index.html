@@ -1192,7 +1192,10 @@ async function crearVentasMLDelHistorico(){
       mostrarMsg(`No hay ventas por crear en ese rango (${yaExistian} folio(s) ya existían en Ventas).` + (detalleOmit ? " Omitidos: "+omitidosHist+" HIST, "+omitidosSinFolio+" sin folio." : ""), "ok");
       return;
     }
-    if(!confirm(`Del ${desde} al ${hasta}:\n\n• ${porCrear.length} venta(s) de Mercado Libre por crear (${piezas} piezas)\n• ${yaExistian} folio(s) ya existían en Ventas (no se tocan)${histCreados?`\n• ${histCreados} de las nuevas vienen del Listado importado (días sin ventas de ML en Ventas); son provisionales y se reemplazan cuando importes el Excel de ML de esos días`:""}${detalleOmit}\n\nLas ventas nuevas quedan con total $0 y "pendiente de completar"; el total se llena al importar el Excel de Mercado Libre. NO se descuenta inventario.\n\n¿Crearlas?`)) return;
+    const listaFaltantes = [...porCrear].sort((a,b)=>a.fecha.localeCompare(b.fecha)).slice(0,30)
+      .map(g=>`   ${g.fecha}  ·  folio ${g.folio}  ·  ${g.items.reduce((b,x)=>b+x.cantidad,0)} pza`).join("\n");
+    console.log("Ventas ML por crear:", porCrear.map(g=>({fecha:g.fecha, folio:g.folio, piezas:g.items.reduce((b,x)=>b+x.cantidad,0)})));
+    if(!confirm(`Del ${desde} al ${hasta}:\n\nFOLIOS QUE FALTAN EN VENTAS${porCrear.length>30?" (primeros 30)":""}:\n${listaFaltantes}\n\n• ${porCrear.length} venta(s) de Mercado Libre por crear (${piezas} piezas)\n• ${yaExistian} folio(s) ya existían en Ventas (no se tocan)${histCreados?`\n• ${histCreados} de las nuevas vienen del Listado importado (días sin ventas de ML en Ventas); son provisionales y se reemplazan cuando importes el Excel de ML de esos días`:""}${detalleOmit}\n\nLas ventas nuevas quedan con total $0 y "pendiente de completar"; el total se llena al importar el Excel de Mercado Libre. NO se descuenta inventario.\n\n¿Crearlas?`)) return;
     btn.textContent = "💾 Creando...";
     let batch = db.batch(), n = 0, creadas = 0;
     for(const g of porCrear){
