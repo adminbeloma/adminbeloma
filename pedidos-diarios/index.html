@@ -56,6 +56,7 @@
   .msg{padding:10px 14px;border-radius:8px;font-size:.85rem;margin-bottom:12px;display:none;}
   .msg.ok{background:#e7f8ee;color:#127a3d;display:block;}
   .msg.error{background:#fde8e8;color:var(--rojo);display:block;}
+  #msgGlobal{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:3000;max-width:min(92vw,820px);box-shadow:0 6px 24px rgba(0,0,0,.25);margin:0;font-weight:600;}
   .filtros{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;}
   .filtros > div{min-width:150px;}
   @media (max-width:640px){header{flex-direction:column;align-items:flex-start;}.grid-form{grid-template-columns:1fr 1fr;}}
@@ -797,8 +798,9 @@ async function _guardarNuevosHoyInterno(){
   // Un solo "folio de lote" para TODA esta tanda de "Pedidos de hoy" que se
   // guarda junta ahorita — igual que en "Capturar pedido", para que dos
   // tandas del mismo día no se vean revueltas entre sí.
-  const folioLote = await obtenerFolioDeLote(fecha);
+  let folioLote;
   try{
+    folioLote = await obtenerFolioDeLote(fecha);
     for(const tr of filas){
       const canal = tr.querySelector(".nh-canal").value;
       const colorSel = tr.querySelector(".nh-color").value;
@@ -828,7 +830,7 @@ async function _guardarNuevosHoyInterno(){
         piezasDeInventario: parseInt(tr.dataset.piezasInventario)||0,
         clientePropiaPlayera: tr.querySelector(".nh-propia")?.checked||false
       }];
-      const fotoNH = await fotoDeRenglon(tr, "nh");
+      const fotoNH = await fotoDeRenglonSegura(tr, "nh");
       if(fotoNH) itemsPedido[0].foto = fotoNH;
       await db.collection(COLECCION).add({
         folio: folio || "(sin folio)",
@@ -859,6 +861,7 @@ async function _guardarNuevosHoyInterno(){
     }
     mostrarMsg(`✔ ${guardados} pedido(s) nuevo(s) guardado(s) — lote ${folioLote}`, "ok");
     avisarSinMatchPlayeras(sinMatchAcumulado);
+    avisarFotosFallidas();
     document.getElementById("nuevosHoyBody").innerHTML = "";
     const mNH = document.getElementById("chkTodosNH");
     if(mNH){ mNH.checked = false; mNH.indeterminate = false; }
@@ -1272,7 +1275,7 @@ async function _guardarPedidoInterno(){
       let ordenBase = Date.now();
       const sinMatchAcumulado = [];
       for(const it of items){
-        const fotoRenglon = await fotoDeRenglon(it._trId && document.getElementById(it._trId), "it");
+        const fotoRenglon = await fotoDeRenglonSegura(it._trId && document.getElementById(it._trId), "it");
         const itemsPedido=[{genero:it.genero, talla:it.talla, color:it.color, marca:it.marca, modelo:it.modelo, descripcion:it.descripcion, cantidad:it.cantidad, desdeInventarioImpreso:it.desdeInventarioImpreso, piezasDeInventario:it.piezasDeInventario||0, clientePropiaPlayera:it.clientePropiaPlayera, ...(fotoRenglon?{foto:fotoRenglon}:{})}];
         await db.collection(COLECCION).add({
           folio: pedidoExistente.folio,
@@ -1302,7 +1305,7 @@ async function _guardarPedidoInterno(){
         + (ventasML ? ` · ${ventasML} registrada(s) en Ventas` : "")
         + (ventasMLError ? ` · ⚠️ ${ventasMLError} no se pudieron registrar en Ventas` : ""),
         ventasMLError ? "error" : "ok");
-      avisarSinMatchPlayeras(sinMatchAcumulado);
+      avisarSinMatchPlayeras(sinMatchAcumulado); avisarFotosFallidas();
       cancelarPedidoExistente();
       limpiarFormulario();
       cargarPedidosHoy();
@@ -1337,7 +1340,7 @@ async function _guardarPedidoInterno(){
         const [yy, mm, dd] = fecha.split("-");
         folioFinal = `${folioAuto.prefijo}-${yy.slice(2)}${mm}${dd}-${String(folioAuto.siguiente).padStart(2,"0")}`;
       }
-      const fotoRenglon = await fotoDeRenglon(it._trId && document.getElementById(it._trId), "it");
+      const fotoRenglon = await fotoDeRenglonSegura(it._trId && document.getElementById(it._trId), "it");
         const itemsPedido=[{genero:it.genero, talla:it.talla, color:it.color, marca:it.marca, modelo:it.modelo, descripcion:it.descripcion, cantidad:it.cantidad, desdeInventarioImpreso:it.desdeInventarioImpreso, piezasDeInventario:it.piezasDeInventario||0, clientePropiaPlayera:it.clientePropiaPlayera, ...(fotoRenglon?{foto:fotoRenglon}:{})}];
       await db.collection(COLECCION).add({
         folio: folioFinal || "(sin folio)",
@@ -1369,7 +1372,7 @@ async function _guardarPedidoInterno(){
       + (ventasML ? ` · ${ventasML} venta(s) de Mercado Libre registradas en Ventas` : "")
       + (ventasMLError ? ` · ⚠️ ${ventasMLError} no se pudieron registrar en Ventas` : ""),
       ventasMLError ? "error" : "ok");
-    avisarSinMatchPlayeras(sinMatchAcumulado);
+    avisarSinMatchPlayeras(sinMatchAcumulado); avisarFotosFallidas();
     limpiarFormulario();
     // Sin esto, la lista en memoria de "Pedidos de hoy" (la que usan tanto
     // la tabla como "Exportar Excel") se quedaba con lo que había ANTES de
@@ -2172,6 +2175,19 @@ window.onFotoFila = function(inp){
 // Sube la foto elegida en el renglón (si hay) y devuelve su URL; si no eligió
 // una nueva, conserva la que ya tenía (al editar). Si la subida falla, lanza
 // error y el renglón NO se guarda (se queda en pantalla para reintentar).
+let _fotosFallidas = 0;
+// Igual que fotoDeRenglon, pero si la foto no se puede subir NO bloquea el guardado:
+// el pedido se guarda sin foto y al final se avisa.
+async function fotoDeRenglonSegura(tr, pref){
+  try{ return await fotoDeRenglon(tr, pref); }
+  catch(e){ console.error("Foto del renglón:", e); _fotosFallidas++; return (tr && tr.dataset && tr.dataset.foto) || ""; }
+}
+function avisarFotosFallidas(){
+  if(_fotosFallidas>0){
+    mostrarMsg(`⚠️ ${_fotosFallidas} foto(s) no se pudieron subir (revisa tu conexión). Los pedidos SÍ se guardaron, sin esa foto.`, "error");
+    _fotosFallidas = 0;
+  }
+}
 const _subidasFotoFila = new Map();
 async function fotoDeRenglon(tr, pref){
   const inp = tr && tr.querySelector("."+pref+"-foto");
