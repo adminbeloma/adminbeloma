@@ -1058,6 +1058,13 @@ async function obtenerFolioDeLote(fecha){
 // Pone las prendas de MercadoLibre primero en la lista, dejando todo lo demás
 // (Local, Foráneo, Shopify, Tienda Nube, Otro) al final — sin alterar el orden
 // de captura dentro de cada uno de esos dos bloques.
+// Agrupa por tanda (lote): primero la tanda más antigua; dentro de cada tanda, ML primero.
+// Así lo capturado en la mañana y lo capturado en la noche no se revuelven.
+function priorizarPorLote(lista){
+  const grupos = new Map();
+  lista.forEach(p=>{ const l = p.loteGeneral||""; if(!grupos.has(l)) grupos.set(l, []); grupos.get(l).push(p); });
+  return [...grupos.keys()].sort().flatMap(l=> priorizarML(grupos.get(l)));
+}
 function priorizarML(lista){
   return lista
     .map((p, i)=>({p, i}))
@@ -1815,6 +1822,11 @@ window.guardarInventarioManual = async function(){
     catch(e){ mostrarMsg("No se pudo subir la foto: "+e.message+". No se guardó; inténtalo de nuevo.", "error"); return; }
     guardarFotoDiseno(descripcion, foto);
   }
+  // Sin foto elegida: si este diseño ya tenía una (biblioteca, inventario o pedidos), se pone sola.
+  let fotoAutomatica = false;
+  if(!foto){
+    try{ const f = await buscarFotoDiseno(descripcion); if(f){ foto = f; fotoAutomatica = true; } }catch(e){}
+  }
 
   if(idEditando){
     // Modo edición: se sobreescribe EXACTAMENTE ese registro (no se suma a
@@ -1846,7 +1858,7 @@ window.guardarInventarioManual = async function(){
       });
       inventarioCache.push({id:ref.id, genero, talla:normTalla(talla), color, descripcion, categoria:"Manual", cantidad, foto});
     }
-    mostrarMsg("✅ Agregado al inventario.", "ok");
+    mostrarMsg("✅ Agregado al inventario." + (fotoAutomatica ? " 🖼 Se puso la foto que ya tenía este diseño." : ""), "ok");
   }
   cerrarModalInventarioAgregar();
   document.getElementById("inv-add-descripcion").value = "";
@@ -1859,6 +1871,16 @@ document.getElementById("inv-add-genero").addEventListener("change", ()=>{
   sel.innerHTML = opcionesTalla(g, "");
 });
 document.getElementById("inv-add-genero").dispatchEvent(new Event("change"));
+// Al salir del campo Descripción en el modal: si no hay foto elegida, trae la que ya tenga ese diseño.
+document.getElementById("inv-add-descripcion").addEventListener("change", async ()=>{
+  if(_invFotoArchivo || _invFotoUrl) return;
+  const d = document.getElementById("inv-add-descripcion").value.trim();
+  if(!d) return;
+  try{
+    const f = await buscarFotoDiseno(d);
+    if(f && !_invFotoArchivo && !_invFotoUrl){ _invFotoUrl = f; pintarFotoInvModal(); }
+  }catch(e){}
+});
 
 // ── Importar el Excel de inventario ──
 window.importarInventarioExcel = async function(file){
@@ -1937,12 +1959,15 @@ window.importarInventarioExcel = async function(file){
     }
 
     mostrarInvStatus(`💾 Guardando ${combos.length} diseño(s)...`, "loading");
-    let nuevos=0, actualizados=0, piezasImportadas=0;
+    let nuevos=0, actualizados=0, piezasImportadas=0, fotosAuto=0;
     let batch = db.batch();
     let enBatch = 0;
     for(const [clave, item] of combos){
       piezasImportadas += item.cantidad;
       const existente = inventarioCache.find(i=>claveInventario(i.genero,i.talla,i.descripcion)===clave);
+      if(!existente && !item.foto){
+        try{ const f = await buscarFotoDiseno(item.descripcion); if(f){ item.foto = f; fotosAuto++; } }catch(e){}
+      }
       if(existente){
         const nuevaCant = (+existente.cantidad||0) + item.cantidad;
         batch.update(db.collection(COL_INVENTARIO).doc(existente.id), {cantidad: nuevaCant});
@@ -1963,7 +1988,7 @@ window.importarInventarioExcel = async function(file){
     renderInventario();
     document.getElementById("invArchivo").value = "";
 
-    let msg = `✅ Importado: ${piezasImportadas} pieza(s) · ${nuevos} diseño(s) nuevo(s), ${actualizados} sumados a lo que ya tenías.`;
+    let msg = `✅ Importado: ${piezasImportadas} pieza(s) · ${nuevos} diseño(s) nuevo(s), ${actualizados} sumados a lo que ya tenías.` + (fotosAuto ? ` 🖼 ${fotosAuto} con foto automática.` : "");
     const raros = [...noReconocidos.talla].concat([...noReconocidos.genero]).concat([...noReconocidos.color]);
     if(raros.length>0) msg += ` ⚠️ Revisa estos valores que no reconocí y quedaron tal cual: ${raros.slice(0,8).join(", ")}${raros.length>8?"...":""}`;
     mostrarInvStatus(msg, raros.length>0 ? "err" : "ok");
@@ -2339,7 +2364,7 @@ async function cargarPedidosHoy(){
     pedidosHoyCache = [];
     snap.forEach(doc=> pedidosHoyCache.push({id:doc.id, ...doc.data()}));
     pedidosHoyCache.sort((a,b)=> (a.orden||0) - (b.orden||0));
-    pedidosHoyCache = priorizarML(pedidosHoyCache);
+    pedidosHoyCache = priorizarPorLote(pedidosHoyCache);
     pintarResumen(pedidosHoyCache, "resumenHoy");
     pintarTablaPedidos(pedidosHoyCache, cont);
   }catch(err){ cont.innerHTML = `<div class="vacio">Error: ${err.message}</div>`; }
@@ -2361,7 +2386,14 @@ function pintarTablaPedidos(lista, contenedor){
   let html = barraSeleccionHTML("hoy") + `<table><thead><tr>
       <th class="col-chk"><input type="checkbox" id="chkTodos-hoy" onchange="toggleTodosPedidos(this,'hoy')" title="Seleccionar todos"></th>
       <th>Lote</th><th>Folio</th><th>Canal</th><th>Cliente</th><th>Ciudad</th><th>Tipo</th><th>Piezas</th><th>Detalle</th><th>Acciones</th></tr></thead><tbody>`;
+  const variosLotes = new Set(lista.map(p=>p.loteGeneral||"")).size > 1;
+  let loteAnterior = null;
   lista.forEach(p=>{
+    if(variosLotes && (p.loteGeneral||"") !== loteAnterior){
+      loteAnterior = p.loteGeneral||"";
+      const nEnLote = lista.filter(x=>(x.loteGeneral||"")===loteAnterior).length;
+      html += `<tr><td colspan="10" style="background:#eef2ff;font-weight:700;font-size:.8rem;color:#3730a3;padding:6px 10px;">📦 Tanda ${loteAnterior||"(sin lote)"} — ${nEnLote} renglón(es)</td></tr>`;
+    }
     const detalle = (p.items||[]).map(it=> `${it.foto?`<img src="${String(it.foto).replace(/"/g,'&quot;')}" alt="" loading="lazy" onclick="abrirFotoFlotante(this.src)" style="width:34px;height:34px;object-fit:cover;border-radius:5px;vertical-align:middle;margin-right:6px;cursor:zoom-in;">`:''}${it.cantidad}× ${it.genero} ${it.talla} ${it.color}${it.marca?' ('+it.marca+')':''} — ${it.descripcion}`).join("<br>");
     const notaPaquete = p.piezasPaquete>1 ? `<br><span style="color:#b45309;font-weight:600;">📦 ${p.piezasPaquete} playeras en el mismo paquete</span>` : "";
     html += `<tr>
@@ -2793,7 +2825,7 @@ async function buscarHistorico(){
     if(canalFiltro) lista = lista.filter(p=> p.canal === canalFiltro);
     if(clienteFiltro) lista = lista.filter(p=> (p.cliente||"").toLowerCase().includes(clienteFiltro));
     if(loteFiltro) lista = lista.filter(p=> (p.loteGeneral||"").toUpperCase()===loteFiltro);
-    historicoCache = priorizarML(lista);
+    historicoCache = priorizarPorLote(lista);
     if(lista.length === 0){ cont.innerHTML = '<div class="vacio">Sin resultados para ese filtro.</div>'; document.getElementById("accionesHist").style.display = "none"; return; }
     let html = barraSeleccionHTML("historico") + `<table><thead><tr>
         <th class="col-chk"><input type="checkbox" id="chkTodos-historico" onchange="toggleTodosPedidos(this,'historico')" title="Seleccionar todos"></th>
@@ -2822,9 +2854,23 @@ const TALLA_EXPORT = {"CH":"CHICA","M":"MEDIANA","G":"GRANDE","XL":"XL","XXL":"X
   "3 meses":"3 MESES","6 meses":"6 MESES","9 meses":"9 MESES","12 meses":"12 MESES","18 meses":"18 MESES","24 meses":"24 MESES"};
 const GENERO_EXPORT = {"Caballero":"HOMBRE","Dama":"MUJER","Niño":"NIÑO","Niña":"NIÑA","Juvenil":"JUVENIL","Unisex":"UNISEX","Pañalero Bebé":"PAÑALERO BEBÉ"};
 
-async function exportarExcel(origen){
-  const lista = origen === "hoy" ? pedidosHoyCache : historicoCache;
+async function exportarExcel(origen, listaForzada, sufijo){
+  const lista = listaForzada || (origen === "hoy" ? pedidosHoyCache : historicoCache);
   if(!lista || lista.length === 0){ mostrarMsg("No hay datos para exportar.", "error"); return; }
+  if(!listaForzada){
+    const lotes = [...new Set(lista.map(p=>p.loteGeneral||""))].sort();
+    if(lotes.length > 1){
+      const resumen = lotes.map(l=>`  • ${l||"(sin lote)"}: ${lista.filter(p=>(p.loteGeneral||"")===l).length} renglón(es)`).join("\n");
+      const juntas = confirm(`Hay ${lotes.length} tandas capturadas (por ejemplo mañana y noche):\n\n${resumen}\n\nAceptar = UN solo Excel con todas juntas.\nCancelar = un Excel SEPARADO por cada tanda.`);
+      if(!juntas){
+        for(const l of lotes){
+          await exportarExcel(origen, lista.filter(p=>(p.loteGeneral||"")===l), (l||"sin-lote"));
+          await new Promise(r=>setTimeout(r,600));
+        }
+        return;
+      }
+    }
+  }
   const listaOrdenada = [...lista];
   const lineas = [];
   listaOrdenada.forEach(p=>{
@@ -2944,7 +2990,8 @@ async function exportarExcel(origen){
   }
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
-  const nombreArchivo = origen === "hoy" ? `Pedidos_${hoyISO()}.xlsx` : `Pedidos_Historico_${document.getElementById("hDesde").value}_a_${document.getElementById("hHasta").value}.xlsx`;
+  const nombreBase = origen === "hoy" ? `Pedidos_${hoyISO()}.xlsx` : `Pedidos_Historico_${document.getElementById("hDesde").value}_a_${document.getElementById("hHasta").value}.xlsx`;
+  const nombreArchivo = sufijo ? nombreBase.replace(/\.xlsx$/, `_${sufijo}.xlsx`) : nombreBase;
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = nombreArchivo;
@@ -3004,6 +3051,119 @@ function exportarReporteExcel(){
 
 mostrarFechaHoy();
 limpiarFormulario();
+
+/* ---------- Borrador automático ----------
+   Lo que capturas (Capturar pedido y Agregar pedido(s) de hoy) se guarda cada
+   pocos segundos en ESTE navegador (localStorage, no usa Firebase). Si la página
+   se traba o se cierra sin guardar, al volver a abrirla se ofrece recuperarlo.
+   Las fotos elegidas (archivos) no se pueden guardar en el borrador. */
+const CLAVE_BORRADOR = "pd_borrador_v1";
+const DS_BORRADOR = ["desdeInventarioImpreso","piezasInventario","invId","invN","invClave","invSnap","foto","fotoAuto"];
+function serializarFilaBorrador(tr, pref){
+  const campos = {};
+  tr.querySelectorAll("input,select,textarea").forEach(el=>{
+    if(el.type==="file") return;
+    const cls = [...el.classList].find(c=>c.startsWith(pref));
+    if(!cls) return;
+    const k = cls.slice(pref.length);
+    if(k==="chk" || k==="foto") return;
+    campos[k] = el.type==="checkbox" ? {c:el.checked} : {v:el.value};
+  });
+  const ds = {};
+  DS_BORRADOR.forEach(k=>{ if(tr.dataset[k]) ds[k] = tr.dataset[k]; });
+  return {campos, ds};
+}
+function filaTieneContenido(f){
+  const t = k => (f.campos[k] && f.campos[k].v || "").trim();
+  return !!(t("desc") || t("folio") || t("cliente"));
+}
+let _borradorListo = false;   // hasta resolver la oferta de recuperar, no se toca el borrador guardado
+function guardarBorradorAhora(){
+  if(!_borradorListo) return;
+  try{
+    const items = [...document.querySelectorAll("#itemsBody tr")].map(tr=>serializarFilaBorrador(tr,"it-"));
+    const nh = [...document.querySelectorAll("#nuevosHoyBody tr")].map(tr=>serializarFilaBorrador(tr,"nh-"));
+    const hayAlgo = items.some(filaTieneContenido) || nh.some(filaTieneContenido);
+    if(!hayAlgo){ localStorage.removeItem(CLAVE_BORRADOR); return; }
+    localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({
+      ts: Date.now(),
+      fCanal: document.getElementById("fCanal").value,
+      fTipoCliente: document.getElementById("fTipoCliente").value,
+      fFecha: document.getElementById("fFecha").value,
+      items, nh
+    }));
+  }catch(e){ /* sin espacio o modo privado: el borrador es opcional */ }
+}
+let _timerBorrador = null;
+function programarBorrador(){ clearTimeout(_timerBorrador); _timerBorrador = setTimeout(guardarBorradorAhora, 1200); }
+function restaurarFilaBorrador(tr, pref, f){
+  const set = (k, val)=>{ const el = tr.querySelector("."+pref+k); if(el && val!=null) el.value = val; };
+  const v = k => f.campos[k] && f.campos[k].v;
+  if(v("genero")!=null){ set("genero", v("genero")); refrescarTallaYColorFila(tr, pref); }
+  set("talla", v("talla")); set("color", v("color"));
+  if(v("marca")!=null){
+    set("marca", v("marca"));
+    const marcaAct = v("marca")==="Otro" ? (v("marca-otro")||"") : v("marca");
+    const mo = tr.querySelector("."+pref+"modelo");
+    if(mo) mo.innerHTML = opcionesModelo(marcaAct, "");
+  }
+  set("modelo", v("modelo"));
+  Object.keys(f.campos).forEach(k=>{
+    if(["genero","talla","color","marca","modelo"].includes(k)) return;
+    const el = tr.querySelector("."+pref+k);
+    if(!el) return;
+    if(f.campos[k].c!==undefined) el.checked = f.campos[k].c; else el.value = f.campos[k].v;
+  });
+  ["color","marca","modelo"].forEach(k=>{
+    const sel = tr.querySelector("."+pref+k), otro = tr.querySelector("."+pref+k+"-otro");
+    if(sel && otro) otro.style.display = sel.value==="Otro" ? "block" : "none";
+  });
+  Object.assign(tr.dataset, f.ds||{});
+  if(f.ds && f.ds.foto){ const im = tr.querySelector(".foto-mini"); if(im){ im.src = f.ds.foto; im.style.display = "inline-block"; } }
+}
+function formularioVacio(){
+  const hay = [...document.querySelectorAll("#itemsBody tr, #nuevosHoyBody tr")].some(tr=>
+    ["desc","folio","cliente"].some(k=>{ const el = tr.querySelector(".it-"+k+", .nh-"+k); return el && el.value.trim(); }));
+  return !hay;
+}
+function ofrecerRecuperarBorrador(){
+  let b; try{ b = JSON.parse(localStorage.getItem(CLAVE_BORRADOR)||"null"); }catch(e){ b = null; }
+  if(!b) return;
+  const items = (b.items||[]).filter(filaTieneContenido), nh = (b.nh||[]).filter(filaTieneContenido);
+  if(!items.length && !nh.length){ localStorage.removeItem(CLAVE_BORRADOR); return; }
+  if(!formularioVacio()) return;
+  const min = Math.max(1, Math.round((Date.now()-b.ts)/60000));
+  const hace = min<60 ? `${min} min` : min<1440 ? `${Math.round(min/60)} h` : `${Math.round(min/1440)} día(s)`;
+  const ok = confirm(`📝 Encontré un borrador SIN GUARDAR de hace ${hace}:\n\n• ${items.length} renglón(es) en "Capturar pedido"\n• ${nh.length} renglón(es) en "Agregar pedido(s) de hoy"\n\n¿Quieres recuperarlo?\n\n(Antes de guardar, revisa en "Pedidos de hoy" que no se hayan guardado ya algunos.)\nLas fotos no se guardan en el borrador: vuelve a elegirlas si hacía falta.`);
+  if(!ok){ localStorage.removeItem(CLAVE_BORRADOR); return; }
+  try{
+    if(items.length){
+      document.getElementById("fCanal").value = b.fCanal || "Local";
+      document.getElementById("fTipoCliente").value = b.fTipoCliente || "Local";
+      if(b.fFecha) document.getElementById("fFecha").value = b.fFecha;
+      actualizarAvisoFechaCaptura();
+      document.getElementById("itemsBody").innerHTML = "";
+      items.forEach(f=>{ agregarFilaItem(); const tr = document.getElementById("itemsBody").lastElementChild; restaurarFilaBorrador(tr, "it-", f); });
+    }
+    if(nh.length){
+      nh.forEach(f=>{ agregarFilaNuevaHoy(); const tr = document.getElementById("nuevosHoyBody").lastElementChild; restaurarFilaBorrador(tr, "nh-", f); });
+    }
+    mostrarMsg(`📝 Borrador recuperado: ${items.length+nh.length} renglón(es). Revísalos y guarda.`, "ok");
+  }catch(e){ console.error("Recuperar borrador:", e); mostrarMsg("No se pudo recuperar el borrador completo: "+e.message, "error"); }
+}
+["itemsBody","nuevosHoyBody"].forEach(id=>{
+  const el = document.getElementById(id);
+  el.addEventListener("input", programarBorrador);
+  el.addEventListener("change", programarBorrador);
+  new MutationObserver(programarBorrador).observe(el, {childList:true});
+});
+setInterval(guardarBorradorAhora, 10000);
+window.addEventListener("beforeunload", guardarBorradorAhora);
+// Espera a que cargue el catálogo de marcas/modelos (para armar bien los selectores) y ofrece recuperar.
+(function esperarYOfrecer(intentos=0){
+  if((typeof catalogoMarcasPD!=="undefined" && catalogoMarcasPD.length) || intentos>40){ try{ ofrecerRecuperarBorrador(); }finally{ _borradorListo = true; } return; }
+  setTimeout(()=>esperarYOfrecer(intentos+1), 500);
+})();
 </script>
 </body>
 </html>
