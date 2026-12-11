@@ -5,12 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Beloma — Sistema de Administración</title>
 <!-- PDF y Excel -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<!-- PDF y Excel: se cargan en segundo plano para que una red lenta o bloqueada (datos móviles) no deje la página en blanco -->
+<script>
+(function(){
+  function cargar(src){return new Promise(function(ok){var t=document.createElement('script');t.src=src;t.async=false;t.onload=t.onerror=function(){ok();};document.head.appendChild(t);});}
+  window.addEventListener('load',function(){
+    cargar('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+      .then(function(){return cargar('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js');});
+    cargar('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    cargar('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+  });
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" media="print" onload="this.media='all'">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap');
 
 :root {
   --ink:#1A1A1A; --ink-soft:#5A5A6A;
@@ -1566,6 +1575,18 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
         <!-- Anticipo en ventas -->
         <div class="form-group"><label>Anticipo ($)</label><input type="number" id="v-anticipo" placeholder="0.00" step="0.01" value="0" oninput="recalcTotalVenta()" onfocus="if(this.value==='0')this.value='';">
           <div id="v-anticipo-aviso" style="display:none;color:var(--red);font-size:11px;font-weight:600;margin-top:3px;"></div>
+        </div>
+        <!-- Pagos posteriores (Anticipo 2): solo al editar una venta ya guardada -->
+        <div id="v-pago2-box" style="display:none;grid-column:1/-1;background:var(--bg);border-radius:10px;padding:12px 14px;">
+          <div style="font-weight:700;font-size:13px;margin-bottom:6px;">💵 Pagos de esta venta</div>
+          <div id="v-pagos-hist" style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;line-height:1.6;"></div>
+          <div class="form-grid">
+            <div class="form-group"><label>Anticipo 2 / pago nuevo ($)</label><input type="number" id="v-pago2" placeholder="0.00" step="0.01" value="" oninput="recalcTotalVenta()"></div>
+            <div class="form-group"><label>Fecha en que lo recibiste</label><input type="date" id="v-pago2-fecha"></div>
+            <div class="form-group"><label>Método de este pago</label>
+              <select id="v-pago2-metodo"><option value="efectivo">💵 Efectivo</option><option value="transferencia">🏦 Transferencia</option><option value="deposito">🏧 Depósito</option><option value="tarjeta">💳 Tarjeta</option></select></div>
+          </div>
+          <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">Escribe aquí solo lo que acaba de pagar el cliente: se suma solo al anticipo y queda registrado como un pago aparte, con su propia fecha.</div>
         </div>
         <div class="form-group"><label>Saldo pendiente ($)</label><input type="text" id="v-saldo" readonly style="background:var(--bg);font-weight:700;"></div>
         <!-- campos legacy ocultos para compatibilidad -->
@@ -3174,7 +3195,7 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, query, getDocs, orderBy, limit, startAfter, where, getDoc, writeBatch, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, initializeFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, query, getDocs, orderBy, limit, startAfter, where, getDoc, writeBatch, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const firebaseConfig = {
@@ -3192,7 +3213,8 @@ const OPERADOR_UID = 'IFVJXYI6r4NCUKal2ehMB4Tbs4F2'; // analuzbeloma@gmail.com
 const ADMIN_EMAIL = 'playerasbeloma@gmail.com';
 
 const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
+// Auto-detecta redes móviles que bloquean la conexión normal de Firestore y cambia a long-polling
+const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
 const CLOUD = 'dwabl0eti';
 const PRESET = 'seguro_ahorras';
 
@@ -3691,6 +3713,7 @@ window.openVentaModal=async function(tipo, ventaId){
   document.getElementById('v-descuento').value='0';
   document.getElementById('v-total').value='';
   document.getElementById('v-anticipo').value='0';
+  if(window.prepararPagosVenta) prepararPagosVenta(null);
   document.getElementById('v-saldo').value='';
   document.getElementById('v-tinta-blanca').value='0';
   document.getElementById('v-tinta-color').value='0';
@@ -3793,6 +3816,7 @@ window.openVentaModal=async function(tipo, ventaId){
       if(v.bancoOrigen && document.getElementById('v-banco-origen')) document.getElementById('v-banco-origen').value=v.bancoOrigen;
       if(v.metodoPago==='efectivo') calcCambio();
       toggleEnvioFields();
+      prepararPagosVenta(v);
       document.getElementById('modal-venta-title').textContent='Editar Venta';
     }
   } else if(tipo==='ml'){
@@ -4200,11 +4224,30 @@ window.verificarFechaVenta=function(){
   }
 };
 
+// Muestra/oculta el bloque "Anticipo 2" y lista los pagos ya registrados de la venta.
+window.prepararPagosVenta=function(v){
+  const box=document.getElementById('v-pago2-box');
+  if(!box) return;
+  document.getElementById('v-pago2').value='';
+  document.getElementById('v-pago2-fecha').value=hoy();
+  if(!v){ box.style.display='none'; return; }
+  box.style.display='block';
+  const ab=(abonos||[]).filter(a=>a.ventaId===v.id).sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||''));
+  const sumaAb=ab.reduce((s,a)=>s+(+a.monto||0),0);
+  const inicial=Math.max(0,+((+v.anticipo||0)-sumaAb).toFixed(2));
+  const met=m=>({efectivo:'efectivo',transferencia:'transferencia',deposito:'depósito',tarjeta:'tarjeta'}[m]||m||'');
+  let h=`• ${fmtFecha(v.fecha)} — <strong>${fmtMoney(inicial)}</strong> (anticipo / pago inicial)`;
+  ab.forEach(a=>{ h+=`<br>• ${fmtFecha(a.fecha)} — <strong>${fmtMoney(a.monto)}</strong> ${met(a.metodo)}`; });
+  document.getElementById('v-pagos-hist').innerHTML=h;
+  const sel=document.getElementById('v-pago2-metodo');
+  if(sel&&['efectivo','transferencia','deposito','tarjeta'].includes(v.metodoPago)) sel.value=v.metodoPago;
+};
 window.recalcTotalVenta=function(){
   const subtotal=window._ventaItems.reduce((s,it)=>s+(+it.cantidad||0)*(+it.precio||0),0);
   const desc=+document.getElementById('v-descuento')?.value||0;
   const total=Math.max(0,subtotal-desc);
-  const anticipo=+document.getElementById('v-anticipo')?.value||0;
+  const pago2=document.getElementById('v-pago2-box')?.style.display!=='none'?(+document.getElementById('v-pago2')?.value||0):0;
+  const anticipo=(+document.getElementById('v-anticipo')?.value||0)+pago2;
   const saldo=Math.max(0,total-anticipo);
   if(document.getElementById('v-total')) document.getElementById('v-total').value=fmtMoney(total);
   if(document.getElementById('v-saldo')) document.getElementById('v-saldo').value=fmtMoney(saldo);
@@ -4511,7 +4554,8 @@ window.guardarVenta=async function(){
   const tipoTarjeta=document.getElementById('v-tarjeta-tipo').value||'';
   const bancoOrigen=document.getElementById('v-banco-origen')?.value||'';
   const pagoCon=+document.getElementById('v-pago-con')?.value||0;
-  const anticipo=+document.getElementById('v-anticipo').value||0;
+  const pago2=document.getElementById('v-pago2-box')?.style.display!=='none'?Math.max(0,+document.getElementById('v-pago2')?.value||0):0;
+  const anticipo=+((+document.getElementById('v-anticipo').value||0)+pago2).toFixed(2);   // anticipo anterior + Anticipo 2
   // Si tiene método de pago de contado y anticipo=0, es pago completo → saldo 0
   const METODOS_CONTADO=['efectivo','transferencia','deposito','tarjeta'];
   const esContado=METODOS_CONTADO.includes(metodoPago)&&anticipo===0;
@@ -4591,10 +4635,14 @@ window.guardarVenta=async function(){
   if(ventaOriginal && ['Local','Foráneo'].includes(data.canal) && data.fecha<hoy()){
     const cobrado=v=>(+v.saldo||0)>0?(+v.anticipo||0):(+v.total||0);
     const yaAbonado=(abonos||[]).filter(a=>a.ventaId===id).reduce((s,a)=>s+(+a.monto||0),0);
-    const delta=+(cobrado(data)-cobrado(ventaOriginal)).toFixed(2);
+    const delta=+(cobrado(data)-cobrado(ventaOriginal)-pago2).toFixed(2);   // el Anticipo 2 ya se registra aparte
     if(delta>0.009){
       const met=['efectivo','transferencia','deposito','tarjeta'].includes(metodoPago)?metodoPago:'efectivo';
-      const resp=prompt(`Esta venta es del ${fmtFecha(data.fecha)} y ahora tiene ${fmtMoney(delta)} más cobrados (${met}).\n\n¿En qué fecha recibiste ese dinero? Escribe AAAA-MM-DD (por defecto hoy).\n\nAceptar = se suma a la caja y al corte de ese día.\nCancelar = fue solo una corrección (no entra dinero).`, hoy());
+      // Primero se aclara si es un pago NUEVO o solo la corrección de un error de captura
+      // (ej. se escribió mal el anticipo ese día): una corrección NO es dinero nuevo, el
+      // dinero ya entró el día de la venta y el corte de ese día debe verlo completo.
+      const esPagoNuevo=confirm(`Esta venta es del ${fmtFecha(data.fecha)} y ahora tiene ${fmtMoney(delta)} más cobrados.\n\n¿Ese dinero lo recibiste DESPUÉS (un pago nuevo)?\n\nAceptar = SÍ, es un pago nuevo (te pediré la fecha en que lo recibiste).\nCancelar = NO, fue una CORRECCIÓN de un error de captura: el dinero ya había entrado el día de la venta.`);
+      const resp=!esPagoNuevo?null:prompt(`Esta venta es del ${fmtFecha(data.fecha)} y ahora tiene ${fmtMoney(delta)} más cobrados (${met}).\n\n¿En qué fecha recibiste ese dinero? Escribe AAAA-MM-DD (por defecto hoy).\n\nAceptar = se suma a la caja y al corte de ese día.`, hoy());
       const fechaCobro=resp===null?null:(/^\d{4}-\d{2}-\d{2}$/.test(resp.trim())?resp.trim():hoy());
       if(fechaCobro){
         const pedMirror=(pedidos||[]).find(x=>x.ventaId===id);
@@ -4607,6 +4655,19 @@ window.guardarVenta=async function(){
         });
       }
     }
+  }
+  // Anticipo 2: se guarda como un pago aparte, con su propia fecha y método
+  if(pago2>0.009 && ventaOriginal){
+    const fechaP2=/^\d{4}-\d{2}-\d{2}$/.test(document.getElementById('v-pago2-fecha')?.value||'')?document.getElementById('v-pago2-fecha').value:hoy();
+    const metP2=document.getElementById('v-pago2-metodo')?.value||'efectivo';
+    const pedMirror2=(pedidos||[]).find(x=>x.ventaId===id);
+    const abonoId2=uid();
+    await setDoc(doc(db,'pl_abonos',abonoId2),{
+      id:abonoId2, pedidoId:pedMirror2?pedMirror2.id:'', ventaId:id,
+      cliente:data.cliente||'', descripcion:data.producto||'',
+      fechaVenta:data.fecha||'', fecha:fechaP2, monto:+pago2.toFixed(2), metodo:metP2,
+      notas:'Anticipo 2 (pago desde Editar Venta)', creado:new Date().toISOString()
+    });
   }
   // Descuento automático de stock de tinta (solo lo que cambió, si es una edición)
   const prevCant=+ventaOriginal?.cantidad||0;
@@ -4940,7 +5001,24 @@ window.enviarTicketWA=function(){
   const lineas=window._ventaItems.map(it=>{
     const subtotal=(+it.cantidad||0)*(+it.precio||0);
     const esSinTinta=PROCESOS_SIN_TINTA.includes(it.proceso);
-    return `▪️ *${TIPO_LABEL_DISPLAY[it.tipo]||it.tipo}* — ${it.proceso}\n` +
+    // Algunas ventas traen el género en el campo "tipo" (valor viejo 'Hombre'); el producto es una playera
+    const tipoTxt=(['Hombre','Mujer','Niño','Niña','Juvenil','Unisex','Bebé'].includes(it.tipo))?'Playera':(TIPO_LABEL_DISPLAY[it.tipo]||it.tipo);
+    const esPrenda=!['Taza','Libre','Otro'].includes(it.tipo);
+    let detalle='';
+    if(esPrenda){
+      const partes=[];
+      if(it.multiTG&&Array.isArray(it.desglose)&&it.desglose.length){
+        const d=it.desglose.filter(x=>+x.cantidad>0).map(x=>`${x.cantidad} ${[x.genero,x.talla&&('talla '+x.talla)].filter(Boolean).join(' ')}`.trim()).join(' + ');
+        if(d) partes.push(d);
+      } else {
+        if(it.genero) partes.push(it.genero);
+        if(it.talla) partes.push('Talla '+it.talla);
+      }
+      if(it.color) partes.push('Color '+it.color);
+      if(partes.length) detalle=`   ${partes.join(' · ')}\n`;
+    }
+    return `▪️ *${tipoTxt}* — ${it.proceso}\n` +
+      detalle+
       (it.descripcion?`   ${it.descripcion}\n`:'')+
       `   Cant: ${it.cantidad}  |  Precio: ${fmtMoney(subtotal)}`;
   }).join('\n\n');
