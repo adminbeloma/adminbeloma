@@ -205,8 +205,10 @@
     <div class="card">
       <h2>Pedidos de hoy</h2>
       <div id="tablaHoyCont"><div class="vacio">Cargando...</div></div>
+      <div id="concentradoCont" style="display:none;margin-top:14px;"></div>
       <div class="fila-acciones">
         <button class="btn btn-verde" onclick="exportarExcel('hoy')">⬇️ Exportar Excel (hoy)</button>
+        <button class="btn btn-secundario" onclick="mostrarConcentrado()" title="Cuántas playeras en blanco se ocupan, por género, color y talla">📋 Concentrado de playeras</button>
         <button class="btn btn-rojo" id="btnQuitarDuplicados" onclick="limpiarDuplicadosDelDia()" title="Busca renglones repetidos entre tandas (lotes) de hoy">🧹 Quitar duplicados de hoy</button>
       </div>
     </div>
@@ -3048,6 +3050,115 @@ function exportarReporteExcel(){
   const hasta = document.getElementById("rHasta").value;
   XLSX.writeFile(wb, `Reporte_Pedidos_${desde}_a_${hasta}.xlsx`);
 }
+
+
+/* ---------- Concentrado de playeras que se ocupan ----------
+   Suma las piezas de los pedidos de hoy, separadas por género → color → talla.
+   No cuenta las que el cliente trae (su propia playera) ni las que salen del
+   inventario ya impreso, porque esas no se compran en blanco. */
+function datosConcentrado(lote){
+  const lista = (pedidosHoyCache||[]).filter(p=> !lote || (p.loteGeneral||"")===lote);
+  const mapa = {};   // genero -> color -> talla -> cantidad
+  let excluidasPropia = 0, excluidasInv = 0, sinDatos = 0, total = 0;
+  lista.forEach(p=> (p.items||[]).forEach(it=>{
+    const n = Math.max(1, parseInt(it.cantidad)||1);
+    if(it.clientePropiaPlayera){ excluidasPropia += n; return; }
+    if(it.desdeInventarioImpreso){ excluidasInv += n; return; }
+    const g = it.genero || "(sin género)", c = (it.color||"").trim() || "(sin color)", t = it.talla || "(sin talla)";
+    if(!it.genero || !it.color || !it.talla) sinDatos += n;
+    ((mapa[g] = mapa[g]||{})[c] = mapa[g][c]||{})[t] = (mapa[g][c][t]||0) + n;
+    total += n;
+  }));
+  return {mapa, excluidasPropia, excluidasInv, sinDatos, total, lista};
+}
+function ordenTallas(genero, tallas){
+  const ref = (TALLAS_POR_GENERO[genero]||[]);
+  return [...tallas].sort((a,b)=>{
+    const ia = ref.indexOf(a), ib = ref.indexOf(b);
+    return (ia<0?99:ia)-(ib<0?99:ib) || String(a).localeCompare(String(b));
+  });
+}
+const ORDEN_GENEROS = ["Caballero","Dama","Juvenil","Niño","Niña","Unisex","Bebé","Pañalero Bebé"];
+window.mostrarConcentrado = function(){
+  const cont = document.getElementById("concentradoCont");
+  if(!pedidosHoyCache || !pedidosHoyCache.length){ mostrarMsg("Hoy no hay pedidos capturados.", "error"); return; }
+  const lotes = [...new Set(pedidosHoyCache.map(p=>p.loteGeneral||""))].sort();
+  const loteSel = (document.getElementById("concLote")||{}).value || "";
+  const d = datosConcentrado(loteSel);
+  const generos = Object.keys(d.mapa).sort((a,b)=>{ const ia=ORDEN_GENEROS.indexOf(a), ib=ORDEN_GENEROS.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); });
+  let html = `<div style="border:1px solid #c7d2fe;border-radius:10px;padding:12px 14px;background:#f8faff;">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <strong>📋 Concentrado de playeras en blanco — ${d.total} pieza(s)</strong>
+      <span>
+        ${lotes.length>1?`<select id="concLote" onchange="mostrarConcentrado()" style="width:auto;display:inline-block;"><option value="">Todas las tandas</option>${lotes.map(l=>`<option value="${l}"${l===loteSel?" selected":""}>${l||"(sin lote)"}</option>`).join("")}</select>`:""}
+        <button class="btn btn-secundario btn-chico" onclick="copiarConcentrado()">📄 Copiar</button>
+        <button class="btn btn-verde btn-chico" onclick="exportarConcentradoExcel()">⬇️ Excel</button>
+        <button class="btn btn-secundario btn-chico" onclick="document.getElementById('concentradoCont').style.display='none'">✕</button>
+      </span>
+    </div>`;
+  if(!generos.length) html += `<div class="vacio">No hay playeras en blanco que ocupar en esta selección.</div>`;
+  generos.forEach(g=>{
+    const colores = Object.keys(d.mapa[g]).sort((a,b)=>a.localeCompare(b));
+    const totG = colores.reduce((s,c)=> s + Object.values(d.mapa[g][c]).reduce((x,y)=>x+y,0), 0);
+    html += `<div style="margin-top:10px;"><div style="font-weight:700;color:#3730a3;">${GENERO_EXPORT[g]||g.toUpperCase()} — ${totG}</div>
+      <table style="width:auto;min-width:320px;margin-top:4px;"><tbody>`;
+    colores.forEach(c=>{
+      const tallas = ordenTallas(g, Object.keys(d.mapa[g][c]));
+      const totC = tallas.reduce((s,t)=>s+d.mapa[g][c][t],0);
+      html += `<tr><td style="font-weight:600;padding-right:14px;">${c}</td><td>${tallas.map(t=>`<span style="display:inline-block;margin-right:12px;white-space:nowrap;">${t}: <strong>${d.mapa[g][c][t]}</strong></span>`).join("")}</td><td style="text-align:right;color:#6b7280;padding-left:14px;">= ${totC}</td></tr>`;
+    });
+    html += `</tbody></table></div>`;
+  });
+  const notas = [];
+  if(d.excluidasPropia) notas.push(`${d.excluidasPropia} pieza(s) donde el cliente trae su playera`);
+  if(d.excluidasInv) notas.push(`${d.excluidasInv} pieza(s) que salen del inventario ya impreso`);
+  if(d.sinDatos) notas.push(`⚠️ ${d.sinDatos} pieza(s) sin género, color o talla`);
+  if(notas.length) html += `<div style="margin-top:10px;font-size:.78rem;color:#6b7280;">No incluye / ojo: ${notas.join(" · ")}.</div>`;
+  html += `</div>`;
+  cont.innerHTML = html;
+  cont.style.display = "block";
+};
+function concentradoComoTexto(){
+  const loteSel = (document.getElementById("concLote")||{}).value || "";
+  const d = datosConcentrado(loteSel);
+  const generos = Object.keys(d.mapa).sort((a,b)=>{ const ia=ORDEN_GENEROS.indexOf(a), ib=ORDEN_GENEROS.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); });
+  const lineas = [`PLAYERAS A OCUPAR — ${hoyISO()}${loteSel?" ("+loteSel+")":""}`];
+  generos.forEach(g=>{
+    lineas.push("", (GENERO_EXPORT[g]||g.toUpperCase()));
+    Object.keys(d.mapa[g]).sort((a,b)=>a.localeCompare(b)).forEach(c=>{
+      lineas.push(`  ${c}: ` + ordenTallas(g, Object.keys(d.mapa[g][c])).map(t=>`${t} x${d.mapa[g][c][t]}`).join(", "));
+    });
+  });
+  lineas.push("", `TOTAL: ${d.total}`);
+  return lineas.join("\n");
+}
+window.copiarConcentrado = async function(){
+  try{ await navigator.clipboard.writeText(concentradoComoTexto()); mostrarMsg("📄 Concentrado copiado.", "ok"); }
+  catch(e){ mostrarMsg("No se pudo copiar: "+e.message, "error"); }
+};
+window.exportarConcentradoExcel = function(){
+  const loteSel = (document.getElementById("concLote")||{}).value || "";
+  const d = datosConcentrado(loteSel);
+  const generos = Object.keys(d.mapa).sort((a,b)=>{ const ia=ORDEN_GENEROS.indexOf(a), ib=ORDEN_GENEROS.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); });
+  const filas = [];
+  generos.forEach(g=> Object.keys(d.mapa[g]).sort((a,b)=>a.localeCompare(b)).forEach(c=>
+    ordenTallas(g, Object.keys(d.mapa[g][c])).forEach(t=>
+      filas.push({"Género":GENERO_EXPORT[g]||g.toUpperCase(), "Color":c.toUpperCase(), "Talla":TALLA_EXPORT[t]||String(t).toUpperCase(), "Cantidad":d.mapa[g][c][t]}))));
+  if(!filas.length){ mostrarMsg("No hay nada que exportar.", "error"); return; }
+  filas.push({"Género":"TOTAL","Color":"","Talla":"","Cantidad":d.total});
+  const ws = XLSX.utils.json_to_sheet(filas);
+  ws["!cols"] = [{wch:16},{wch:18},{wch:12},{wch:10}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Concentrado");
+  XLSX.writeFile(wb, `Concentrado_Playeras_${hoyISO()}${loteSel?"_"+loteSel:""}.xlsx`);
+};
+// Si se vuelve a cargar la lista de hoy (guardar, borrar, editar), el concentrado abierto se actualiza.
+const _cargarPedidosHoyOrig = cargarPedidosHoy;
+cargarPedidosHoy = async function(){
+  await _cargarPedidosHoyOrig();
+  const c = document.getElementById("concentradoCont");
+  if(c && c.style.display !== "none") mostrarConcentrado();
+};
 
 mostrarFechaHoy();
 limpiarFormulario();
