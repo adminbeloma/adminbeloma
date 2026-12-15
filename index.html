@@ -4225,6 +4225,16 @@ window.verificarFechaVenta=function(){
 };
 
 // Muestra/oculta el bloque "Anticipo 2" y lista los pagos ya registrados de la venta.
+// Corrige el método de un pago ya registrado (ej. se guardó como efectivo y fue tarjeta):
+// el corte de caja separa efectivo/transferencia/depósito/tarjeta según este campo.
+window.cambiarMetodoAbono=async function(abonoId,metodo){
+  try{
+    await setDoc(doc(db,'pl_abonos',abonoId),{metodo},{merge:true});
+    const a=(abonos||[]).find(x=>x.id===abonoId);
+    if(a) a.metodo=metodo;
+    toast('✅ Método del pago actualizado: '+metodo);
+  }catch(e){ toast('⚠️ No se pudo cambiar: '+e.message); }
+};
 window.prepararPagosVenta=function(v){
   const box=document.getElementById('v-pago2-box');
   if(!box) return;
@@ -4237,7 +4247,8 @@ window.prepararPagosVenta=function(v){
   const inicial=Math.max(0,+((+v.anticipo||0)-sumaAb).toFixed(2));
   const met=m=>({efectivo:'efectivo',transferencia:'transferencia',deposito:'depósito',tarjeta:'tarjeta'}[m]||m||'');
   let h=`• ${fmtFecha(v.fecha)} — <strong>${fmtMoney(inicial)}</strong> (anticipo / pago inicial)`;
-  ab.forEach(a=>{ h+=`<br>• ${fmtFecha(a.fecha)} — <strong>${fmtMoney(a.monto)}</strong> ${met(a.metodo)}`; });
+  const opcMet=m=>['efectivo','transferencia','deposito','tarjeta'].map(x=>`<option value="${x}"${x===m?' selected':''}>${met(x)}</option>`).join('');
+  ab.forEach(a=>{ h+=`<br>• ${fmtFecha(a.fecha)} — <strong>${fmtMoney(a.monto)}</strong> <select onchange="cambiarMetodoAbono('${a.id}',this.value)" title="Cambiar cómo se pagó (afecta el corte de caja)" style="font-size:12px;padding:2px 4px;width:auto;display:inline-block;">${opcMet(a.metodo)}</select>`; });
   document.getElementById('v-pagos-hist').innerHTML=h;
   const sel=document.getElementById('v-pago2-metodo');
   if(sel&&['efectivo','transferencia','deposito','tarjeta'].includes(v.metodoPago)) sel.value=v.metodoPago;
