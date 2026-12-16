@@ -3206,7 +3206,7 @@ cargarPedidosHoy = async function(){
    El botón "Traer pedidos de Mercado Libre" pide las ventas a un servidor
    intermedio (Cloudflare Worker) y las convierte en renglones de la tabla de
    captura. NADA se guarda solo: tú revisas, corriges y das "Guardar". */
-const ML_WORKER_URL = "";   // ← aquí va la dirección del Worker cuando esté listo (ej. https://ml-beloma.tuusuario.workers.dev)
+const ML_WORKER_URL = "https://ml-beloma.felipe-cristerna.workers.dev";   // ← aquí va la dirección del Worker cuando esté listo (ej. https://ml-beloma.tuusuario.workers.dev)
 
 const ML_TALLAS = {"CH":"CH","CHICA":"CH","S":"CH","MED":"M","M":"M","MEDIANA":"M","GDE":"G","G":"G","GRANDE":"G","L":"G","XL":"XL","XG":"XL","2XL":"XXL","XXL":"XXL","3XL":"XXXL","XXXL":"XXXL"};
 function tallaDeML(t){ const k = String(t||"").trim().toUpperCase(); return ML_TALLAS[k] || String(t||"").trim(); }
