@@ -929,7 +929,7 @@ function agregarFilaItem(valores){
       </label>
     </td>
     <td><input type="number" class="it-cant" min="1" value="1"></td>
-    <td><input type="number" class="it-paquete" min="2" placeholder="Ej. 2, 3"></td>
+    <td><input type="number" class="it-paquete" min="1" placeholder="Ej. 1, 2, 3"></td>
     <td class="td-foto">${celdaFotoHTML("it")}</td>
     <td><button class="btn btn-rojo btn-chico" onclick="quitarFilaCaptura('${id}'); actualizarChkMaster('it');">✕</button></td>
   `;
@@ -3235,6 +3235,10 @@ function descripcionDeTituloML(titulo){
   const m = t.match(/^\s*playeras?\s+(.+?)\s+dise[ñn]o\s*#?\s*\d+/i);
   return m ? (m[1].trim()+" "+num) : "";
 }
+// "MERWIN HERNANDEZ CONS" → "Merwin Hernandez Cons"
+function nombrePropioML(n){
+  return String(n||"").replace(/\s+/g," ").trim().toLowerCase().replace(/(^|[\s\-'.])([a-záéíóúüñ])/g,(m,a,b)=>a+b.toUpperCase());
+}
 function colorDeML(c){
   const x = String(c||"").trim();
   const ok = COLORES_COMUNES.find(k=>k.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"")===x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,""));
@@ -3263,10 +3267,10 @@ function renglonesDeOrdenesML(ordenes, foliosExistentes){
       if(!genero) r.sinGenero++;
       if(!desc) r.sinDescripcion++;
       r.filas.push({
-        canal:"MercadoLibre", folio, cliente:c.nombre||"", ciudad,
+        canal:"MercadoLibre", folio, cliente:nombrePropioML(c.nombre), ciudad,
         genero, talla:tallaDeML(it.talla), color:colorDeML(it.color),
         descripcion:desc, _titulo:it.titulo||"", cantidad:Math.max(1,+it.cantidad||1),
-        piezasPaquete: piezas>1 ? piezas : "", _foto:it.foto||""
+        piezasPaquete: piezas, _foto:it.foto||""
       });
     });
   });
