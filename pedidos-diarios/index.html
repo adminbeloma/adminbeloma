@@ -28,6 +28,9 @@
   label{font-size:.78rem;font-weight:600;color:#6b7280;display:block;margin-bottom:4px;}
   input, select, textarea{width:100%;padding:8px 10px;border:1px solid var(--gris-borde);border-radius:7px;font-size:.88rem;font-family:inherit;background:#fff;color:var(--gris-texto);}
   input:focus, select:focus, textarea:focus{outline:2px solid var(--azul);outline-offset:1px;}
+  /* Tabla de captura: la barra de desplazamiento horizontal queda siempre visible abajo de la pantalla y el encabezado fijo */
+  .tabla-scroll{overflow:auto;max-height:calc(100vh - 150px);}
+  .tabla-scroll thead th{position:sticky;top:0;z-index:5;box-shadow:0 1px 0 #cbd5e1;}
   table{width:100%;border-collapse:collapse;font-size:.85rem;}
   th, td{padding:8px 10px;border-bottom:1px solid var(--gris-borde);text-align:left;}
   th{background:var(--azul-suave);color:var(--azul);font-weight:600;font-size:.78rem;text-transform:uppercase;}
@@ -167,7 +170,7 @@
         </div>
       </div>
       <h2>Prendas / pedidos</h2>
-      <div style="overflow-x:auto;">
+      <div class="tabla-scroll">
       <table class="items-tabla" id="tablaItems">
         <thead>
           <tr>
@@ -219,7 +222,7 @@
     </div>
     <div class="card">
       <h2>➕ Agregar pedido(s) de hoy</h2>
-      <div style="overflow-x:auto;">
+      <div class="tabla-scroll">
       <table class="items-tabla" id="tablaNuevosHoy" style="display:none;">
         <thead>
           <tr>
@@ -3212,7 +3215,7 @@ const ML_TALLAS = {"CH":"CH","CHICA":"CH","S":"CH","MED":"M","M":"M","MEDIANA":"
 function tallaDeML(t){ const k = String(t||"").trim().toUpperCase(); return ML_TALLAS[k] || String(t||"").trim(); }
 function generoDeML(g, titulo){
   const x = String(g||"").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
-  const mapa = {"hombre":"Caballero","caballero":"Caballero","hombres":"Caballero","mujer":"Dama","dama":"Dama","mujeres":"Dama","nino":"Niño","ninos":"Niño","nina":"Niña","ninas":"Niña","nino/a":"Niño","bebe":"Bebé","unisex":"Unisex"};
+  const mapa = {"hombre":"Caballero","caballero":"Caballero","hombres":"Caballero","mujer":"Dama","dama":"Dama","mujeres":"Dama","nino":"Niño","ninos":"Niño","nina":"Niña","ninas":"Niña","nino/a":"Niño","bebe":"Bebé","bebes":"Bebé","unisex":"Unisex","masculino":"Caballero","varon":"Caballero","femenino":"Dama","sin genero":"Unisex","hombre y mujer":"Unisex","mujer y hombre":"Unisex","ninos y ninas":"Unisex","nino y nina":"Unisex"};
   if(mapa[x]) return mapa[x];
   const t = String(titulo||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
   if(/\b(dama|mujer)\b/.test(t)) return "Dama";
@@ -3280,13 +3283,15 @@ function renglonesDeOrdenesML(ordenes, foliosExistentes){
   });
   return r;
 }
-async function foliosYaCapturados(){
+// Solo pregunta a Firebase por los folios que trajo Mercado Libre (no baja días completos): lee únicamente los que coinciden.
+async function foliosYaCapturados(folios){
   const m = new Map();
   const sumar = (folio, n)=>{ folio = String(folio||"").trim(); if(folio) m.set(folio, (m.get(folio)||0)+n); };
-  const d = new Date(); d.setDate(d.getDate()-4);
-  const desde = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-  const snap = await db.collection(COLECCION).where("fecha",">=",desde).get();
-  snap.forEach(doc=>{ const p = doc.data(); sumar(p.folio, (p.items||[]).reduce((s,it)=>s+(+it.cantidad||1),0) || 1); });
+  const lista = [...new Set((folios||[]).map(f=>String(f||"").trim()).filter(Boolean))];
+  const lotes = [];
+  for(let i=0;i<lista.length;i+=30) lotes.push(lista.slice(i,i+30));
+  const snaps = await Promise.all(lotes.map(l=>db.collection(COLECCION).where("folio","in",l).get()));
+  snaps.forEach(snap=>snap.forEach(doc=>{ const p = doc.data(); sumar(p.folio, (p.items||[]).reduce((s,it)=>s+(+it.cantidad||1),0) || 1); }));
   document.querySelectorAll("#itemsBody tr, #nuevosHoyBody tr").forEach(tr=>{
     const f = tr.querySelector(".it-folio, .nh-folio");
     const c = tr.querySelector(".it-cant, .nh-cant");
@@ -3352,7 +3357,7 @@ function resumenMLTexto(r, nOrdenes){
   return partes.join(" · ");
 }
 window.cargarOrdenesML = async function(ordenes){
-  const existentes = await foliosYaCapturados();
+  const existentes = await foliosYaCapturados((ordenes||[]).map(o=>o.folio));
   const r = renglonesDeOrdenesML(ordenes, existentes);
   await llenarRenglonesDesdeML(r);
   mostrarMsg(resumenMLTexto(r), r.filas.length ? "ok" : "error");
@@ -3381,7 +3386,7 @@ window.traerPedidosML = async function(){
       const d = new Date(); d.setDate(d.getDate()-atras);
       const dia = iso(d);
       let offset = 0;
-      for(let vuelta = 0; vuelta < 10; vuelta++){
+      for(let vuelta = 0; vuelta < 25; vuelta++){
         const resp = await fetch(`${ML_WORKER_URL}/ordenes?desde=${dia}&hasta=${dia}&offset=${offset}&colecta=${colecta}`, {headers:{"x-clave":clave}});
         if(resp.status===401){ localStorage.removeItem("ml_clave"); mostrarMsg("La clave no es correcta. Vuelve a intentarlo.", "error"); return; }
         if(!resp.ok){ let m = "Respuesta "+resp.status; try{ m = (await resp.json()).error || m; }catch(e){} throw new Error(m); }
