@@ -2934,6 +2934,12 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
           style="width:100%;border:1.5px solid var(--border);border-radius:8px;padding:9px 12px;font-size:14px;outline:none;margin-top:6px;">
         <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">Opcional — se guardará automáticamente como fondo del día siguiente.</div>
       </div>
+      <div style="margin-top:14px;border-top:2px solid var(--border);padding-top:10px;">
+        <div style="font-weight:700;font-size:14px;margin-bottom:4px;">📜 Historial de cortes</div>
+        <div style="font-size:11px;color:var(--ink-soft);margin-bottom:6px;">Si un corte está mal (fecha o monto), bórralo con 🗑 y vuelve a hacerlo.</div>
+        <div id="cortes-lista"></div>
+        <div id="cortes-empty" style="display:none;font-size:12px;color:var(--ink-soft);">Todavía no hay cortes guardados.</div>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal('modal-corte-caja')">Cancelar</button>
@@ -12101,7 +12107,7 @@ function renderCortesCaja() {
   if(!lista) return;
   if(!cortesCaja.length) { lista.innerHTML=''; if(empty) empty.style.display='block'; return; }
   if(empty) empty.style.display='none';
-  lista.innerHTML = cortesCaja.slice(0,10).map(c=>`
+  lista.innerHTML = cortesCaja.slice(0,15).map(c=>`
     <div style="padding:10px 0;border-bottom:1px solid var(--border);font-size:13px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
         <strong>${c.fecha}</strong>
@@ -12110,7 +12116,7 @@ function renderCortesCaja() {
           <button class="btn btn-danger btn-sm" onclick="eliminarCorte('${c.id}')" title="Eliminar corte">🗑</button>
         </div>
       </div>
-      <div style="color:var(--ink-soft);font-size:12px;">Sistema: ${fmtMoney(c.efectivoSistema)} | Real: ${fmtMoney(c.efectivoReal)}</div>
+      <div style="color:var(--ink-soft);font-size:12px;">Sistema: ${fmtMoney(c.efectivoSistema)} | Real: ${fmtMoney(c.efectivoReal)}${c.creado?` | Guardado: ${(()=>{try{return new Date(c.creado).toLocaleString('es-MX',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}catch(e){return '';}})()}`:''}</div>
     </div>`).join('');
 }
 
@@ -12120,6 +12126,7 @@ window.eliminarCorte = async function(id) {
   toast('🗑 Corte eliminado');
   await cargarCortesCaja();
   renderCortesCaja();
+  try{ if(document.getElementById('corte-fecha')) recalcCorte(); }catch(e){}   // actualiza el aviso y habilita "Guardar Corte"
 };
 
 // ═══════════════════════════════════════════════════════════════════
