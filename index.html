@@ -3003,7 +3003,7 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
     <div class="modal-header"><h2>📥 Importar tinta por descripción</h2><button class="modal-close" onclick="closeModal('modal-importar-tinta-desc')">×</button></div>
     <div class="modal-body">
       <div style="background:var(--accent-light);border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px;">
-        Busca, entre las ventas DTG con tinta pendiente, aquellas cuya descripción coincida <strong>exactamente</strong> (sin importar mayúsculas) con alguna fila del Excel, y les llena el cc de tinta blanca/color automáticamente — incluyendo el descuento del stock de tinta que corresponde.
+        Busca, entre las ventas DTG con tinta pendiente, aquellas cuya descripción coincida <strong>exactamente</strong> (sin importar mayúsculas, acentos ni signos) con alguna fila del Excel (sirve el <em>Costos_Beloma.xlsx</em> o uno con Descripcion / TintaBlanca / TintaColor), y les llena el cc de tinta blanca y color. Si la descripción solo es <strong>parecida</strong> (ej. una variante "niño" o "juvenil"), te pregunta cuál aplicar. Las ventas que ya tienen tinta no se tocan. Al final te pregunta si también descuentas del stock de tinta.
       </div>
       <div id="itd-resumen" style="margin-bottom:14px;"></div>
       <div id="itd-preview" style="max-height:420px;overflow-y:auto;"></div>
@@ -5481,16 +5481,77 @@ window.exportarTintaPendienteExcel=function(){
 };
 
 // ═══ IMPORTAR TINTA POR DESCRIPCIÓN (Excel) ═══
-// Formato esperado: Descripcion | TintaBlanca | TintaColor (cc por UNA pieza,
-// igual que se captura a mano en el renglón DTG de una venta). Busca, entre
-// las ventas DTG con tinta pendiente, los items cuya descripción coincida
-// EXACTA (sin distinguir mayúsculas/espacios) con alguna fila del Excel.
+// Dos formatos de Excel:
+//  1) Descripcion | TintaBlanca | TintaColor  (cc por UNA pieza)
+//  2) El "Costos_Beloma.xlsx" (hoja Consumo): Archivo | Blanca (cc) | Color (cc)  — el nombre del archivo es la descripción.
+// Busca, entre las ventas DTG con tinta pendiente, los items cuya descripción coincida
+// con una fila (sin distinguir mayúsculas, acentos, espacios ni signos). Las que NO coinciden exacto
+// pero tienen una variante parecida (ej. "Minecraft 01" ↔ "minecraft 01 niño") se le preguntan a Felipe.
+// Los items que ya traen tinta capturada nunca se tocan.
 let _tintaDescMatches=[];
+let _tintaDescLookup={};
+let _tintaDescSimilares=new Map();   // claveDescripción -> {descripcion, genero, lineas, candidatos:[claves], elegido}
+
+function _claveTintaDesc(s){
+  return (s||'').toString().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()
+    .replace(/\.(arxp|png|jpe?g|pdf|psd|tif+)\s*$/,'').replace(/[^a-z0-9]+/g,'');
+}
+function _buscarTintaDesc(lookup, descripcion){
+  return lookup[_claveTintaDesc(descripcion)] || null;
+}
+function _generoEsNino(g){ return /ni[ñn]/i.test(g||''); }
+
+function recalcularMatchesTintaDesc(){
+  _tintaDescMatches=[];
+  (_tintaPendienteTodas||[]).forEach(v=>{
+    if(!Array.isArray(v.items)) return;
+    const hay=v.items.some(it=>{
+      if(it.proceso!=='DTG') return false;
+      if((+it.tintaBlanca||0)+(+it.tintaColor||0)>0) return false;
+      return !!_buscarTintaDesc(_tintaDescLookup, it.descripcion);
+    });
+    if(hay) _tintaDescMatches.push({venta:v, lookup:_tintaDescLookup});
+  });
+}
+function calcularSimilaresTintaDesc(){
+  _tintaDescSimilares=new Map();
+  const claves=Object.keys(_tintaDescLookup);
+  (_tintaPendienteTodas||[]).forEach(v=>{
+    (v.items||[]).forEach(it=>{
+      if(it.proceso!=='DTG') return;
+      if((+it.tintaBlanca||0)+(+it.tintaColor||0)>0) return;
+      const k=_claveTintaDesc(it.descripcion);
+      if(!k || k.length<5 || _tintaDescLookup[k]) return;
+      let s=_tintaDescSimilares.get(k);
+      if(!s){
+        const cands=claves.filter(f=>f.startsWith(k) && !/^[0-9]/.test(f.slice(k.length))).slice(0,8);
+        if(!cands.length){ _tintaDescSimilares.set(k,null); return; }
+        s={descripcion:it.descripcion, genero:it.genero||'', lineas:0, candidatos:cands, elegido:''};
+        // Pre-selecciona la variante que corresponde al género de la pieza (niño / juvenil)
+        const pre=cands.find(f=>_generoEsNino(it.genero)&&/(nino|nina|ninos|ninas|infantil)$/.test(f))
+               || cands.find(f=>/juvenil/i.test(it.genero||'')&&/juvenil$/.test(f));
+        if(pre) s.elegido=pre;
+        _tintaDescSimilares.set(k,s);
+      }
+      if(s) s.lineas+=(+it.cantidad||1);
+    });
+  });
+  [..._tintaDescSimilares.keys()].forEach(k=>{ if(!_tintaDescSimilares.get(k)) _tintaDescSimilares.delete(k); });
+}
+window.elegirSimilarTintaDesc=function(clave, valor){
+  const s=_tintaDescSimilares.get(clave); if(!s) return;
+  s.elegido=valor;
+  // quita el alias anterior y pone el nuevo
+  delete _tintaDescLookup[clave];
+  if(valor && _tintaDescLookup[valor]) _tintaDescLookup[clave]={..._tintaDescLookup[valor], alias:true};
+  recalcularMatchesTintaDesc();
+  renderPreviewImportarTintaDesc();
+};
 
 window.importarTintaPorDescripcion=async function(file){
   if(!file) return;
   if(!window.XLSX){toast('⚠️ Librería Excel no disponible');document.getElementById('input-importar-tinta-desc').value='';return;}
-  let lookup={};
+  const lookup={};
   try{
     const buf=await file.arrayBuffer();
     const wb=XLSX.read(buf,{type:'array'});
@@ -5505,12 +5566,17 @@ window.importarTintaPorDescripcion=async function(file){
       }
       return '';
     };
+    const acum={};   // si una descripción sale repetida, se promedia
     filas.forEach(f=>{
-      const desc=String(buscarCampo(f,['Descripcion','Descripción'])||'').trim();
+      const desc=String(buscarCampo(f,['Descripcion','Descripción','Archivo'])||'').trim();
       if(!desc) return;
-      const tintaBlanca=+buscarCampo(f,['TintaBlanca','Tinta Blanca','Tinta blanca (cc)'])||0;
-      const tintaColor=+buscarCampo(f,['TintaColor','Tinta Color','Tinta color (cc)'])||0;
-      lookup[norm(desc)]={desc,tintaBlanca,tintaColor};
+      const k=_claveTintaDesc(desc); if(!k) return;
+      const tb=+buscarCampo(f,['TintaBlanca','Tinta Blanca','Tinta blanca (cc)','Blanca (cc)'])||0;
+      const tc=+buscarCampo(f,['TintaColor','Tinta Color','Tinta color (cc)','Color (cc)'])||0;
+      (acum[k]=acum[k]||{desc,n:0,b:0,c:0}); acum[k].n++; acum[k].b+=tb; acum[k].c+=tc;
+    });
+    Object.entries(acum).forEach(([k,a])=>{
+      lookup[k]={desc:a.desc, tintaBlanca:+(a.b/a.n).toFixed(2), tintaColor:+(a.c/a.n).toFixed(2)};
     });
   }catch(err){
     console.error('Error leyendo Excel de tinta por descripción:', err);
@@ -5523,42 +5589,27 @@ window.importarTintaPorDescripcion=async function(file){
     toast('⚠️ No se encontraron filas con descripción en el Excel');
     return;
   }
-
-  // Recorre las ventas DTG pendientes (ya cargadas al abrir el modal de
-  // Tinta pendiente) buscando, item por item, coincidencia exacta de descripción.
-  const norm=s=>(s||'').toString().trim().toLowerCase();
-  _tintaDescMatches=[];
-  (_tintaPendienteTodas||[]).forEach(v=>{
-    if(!Array.isArray(v.items)) return;
-    let algunItemCoincide=false;
-    v.items.forEach(it=>{
-      if(it.proceso!=='DTG') return;
-      const ccActual=(+it.tintaBlanca||0)+(+it.tintaColor||0);
-      if(ccActual>0) return; // ya tiene tinta capturada, no se toca
-      const match=lookup[norm(it.descripcion)];
-      if(match) algunItemCoincide=true;
-    });
-    if(algunItemCoincide){
-      _tintaDescMatches.push({venta:v, lookup});
-    }
-  });
+  _tintaDescLookup=lookup;
+  calcularSimilaresTintaDesc();
+  recalcularMatchesTintaDesc();
+  // aplica las variantes ya pre-seleccionadas por género
+  _tintaDescSimilares.forEach((s,k)=>{ if(s.elegido && _tintaDescLookup[s.elegido]) _tintaDescLookup[k]={..._tintaDescLookup[s.elegido], alias:true}; });
+  recalcularMatchesTintaDesc();
 
   renderPreviewImportarTintaDesc();
   openModal('modal-importar-tinta-desc');
 };
 
 function renderPreviewImportarTintaDesc(){
-  const norm=s=>(s||'').toString().trim().toLowerCase();
   const filas=[];
-  _tintaDescMatches.forEach(({venta,lookup})=>{
+  _tintaDescMatches.forEach(({venta})=>{
     (venta.items||[]).forEach(it=>{
       if(it.proceso!=='DTG') return;
-      const ccActual=(+it.tintaBlanca||0)+(+it.tintaColor||0);
-      if(ccActual>0) return;
-      const match=lookup[norm(it.descripcion)];
+      if((+it.tintaBlanca||0)+(+it.tintaColor||0)>0) return;
+      const match=_buscarTintaDesc(_tintaDescLookup, it.descripcion);
       if(!match) return;
       filas.push({
-        folio:venta.folio||'—', fecha:venta.fecha, descripcion:it.descripcion,
+        folio:venta.folio||'—', fecha:venta.fecha, descripcion:it.descripcion, alias:!!match.alias, archivo:match.desc,
         cantidad:it.cantidad||0, tintaBlanca:match.tintaBlanca, tintaColor:match.tintaColor
       });
     });
@@ -5568,41 +5619,66 @@ function renderPreviewImportarTintaDesc(){
     <div style="display:flex;gap:24px;flex-wrap:wrap;background:var(--bg);border-radius:8px;padding:12px 16px;">
       <div><div style="font-size:11px;color:var(--ink-soft);">Ventas afectadas</div><strong>${_tintaDescMatches.length}</strong></div>
       <div><div style="font-size:11px;color:var(--ink-soft);">Líneas que van a llenarse</div><strong>${filas.length}</strong></div>
+      <div><div style="font-size:11px;color:var(--ink-soft);">Descripciones parecidas por revisar</div><strong>${_tintaDescSimilares.size}</strong></div>
     </div>`;
 
-  if(filas.length===0){
+  const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  let htmlSim='';
+  if(_tintaDescSimilares.size){
+    htmlSim=`<div style="border:1.5px solid var(--gold,#c9a227);border-radius:8px;padding:10px 12px;margin-bottom:14px;">
+      <div style="font-weight:700;font-size:13px;margin-bottom:4px;">🤔 Descripciones que no coinciden exacto pero hay una parecida</div>
+      <div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Elige cuál aplicar. Si no estás seguro, déjalo en "No aplicar".</div>
+      <div style="max-height:220px;overflow-y:auto;"><table><thead><tr><th>En tus ventas</th><th>Pzas</th><th>Aplicar la tinta de…</th></tr></thead><tbody>`+
+      [..._tintaDescSimilares.entries()].map(([k,s])=>`<tr>
+        <td style="font-size:12px;">${esc(s.descripcion)}${s.genero?` <span style="color:var(--ink-soft);">(${esc(s.genero)})</span>`:''}</td>
+        <td>${s.lineas}</td>
+        <td><select style="font-size:12px;max-width:340px;" onchange="elegirSimilarTintaDesc('${k}',this.value)">
+          <option value="">— No aplicar —</option>
+          ${s.candidatos.map(c=>`<option value="${c}" ${s.elegido===c?'selected':''}>${esc(_tintaDescLookup[c].desc)} (${_tintaDescLookup[c].tintaBlanca} / ${_tintaDescLookup[c].tintaColor} cc)</option>`).join('')}
+        </select></td></tr>`).join('')+
+      `</tbody></table></div></div>`;
+  }
+
+  if(filas.length===0 && !_tintaDescSimilares.size){
     document.getElementById('itd-preview').innerHTML='<div class="empty-state"><div class="icon">🤷</div><p>Ninguna descripción del Excel coincidió con ventas pendientes de tinta.</p></div>';
     document.getElementById('itd-btn-confirmar').disabled=true;
     return;
   }
-  document.getElementById('itd-btn-confirmar').disabled=false;
-  document.getElementById('itd-preview').innerHTML=`<div class="table-wrap"><table><thead><tr>
+  document.getElementById('itd-btn-confirmar').disabled=filas.length===0;
+  document.getElementById('itd-preview').innerHTML=htmlSim+(filas.length?`<div class="table-wrap"><table><thead><tr>
     <th>Folio</th><th>Fecha</th><th>Descripción</th><th>Cant.</th><th>Tinta blanca/pza</th><th>Tinta color/pza</th>
   </tr></thead><tbody>`+
     filas.map(f=>`<tr>
       <td>${f.folio}</td><td>${fmtFecha(f.fecha)}</td>
-      <td style="font-size:12px;">${f.descripcion}</td><td>${f.cantidad}</td>
+      <td style="font-size:12px;">${esc(f.descripcion)}${f.alias?`<div style="font-size:10px;color:var(--ink-soft);">↳ ${esc(f.archivo)}</div>`:''}</td><td>${f.cantidad}</td>
       <td>${f.tintaBlanca} cc</td><td>${f.tintaColor} cc</td>
     </tr>`).join('')+
-    `</tbody></table></div>`;
+    `</tbody></table></div>`:'<div class="empty-state"><p>Aún no hay líneas por llenar. Elige arriba una descripción parecida.</p></div>');
 }
 
 window.confirmarImportarTintaPorDescripcion=async function(){
-  const norm=s=>(s||'').toString().trim().toLowerCase();
   const btn=document.getElementById('itd-btn-confirmar');
-  btn.disabled=true; btn.textContent='⏳ Aplicando...';
   const precioTintaB=+configTinta.blanca||0;
   const precioTintaC=+configTinta.color||0;
+  // Total de cc que se va a llenar (para avisar del descuento al stock de tinta)
+  let ccB=0, ccC=0;
+  _tintaDescMatches.forEach(({venta})=>(venta.items||[]).forEach(it=>{
+    if(it.proceso!=='DTG'||((+it.tintaBlanca||0)+(+it.tintaColor||0))>0) return;
+    const m=_buscarTintaDesc(_tintaDescLookup,it.descripcion); if(!m) return;
+    ccB+=m.tintaBlanca*(+it.cantidad||1); ccC+=m.tintaColor*(+it.cantidad||1);
+  }));
+  const descontarStock=confirm(`Se va a llenar la tinta de ${_tintaDescMatches.length} venta(s): ${ccB.toFixed(0)} cc de blanca y ${ccC.toFixed(0)} cc de color.\n\n¿Quieres que TAMBIÉN se descuente del inventario de tinta (stock)?\n\nAceptar = sí, descontar del stock\nCancelar = solo llenar las ventas, sin tocar el stock`);
+  btn.disabled=true; btn.textContent='⏳ Aplicando...';
   let ventasActualizadas=0, deltaBlancaTotal=0, deltaColorTotal=0;
   try{
-    for(const {venta,lookup} of _tintaDescMatches){
+    for(const {venta} of _tintaDescMatches){
       const v=venta;
       let cambio=false;
       const itemsActualizados=(v.items||[]).map(it=>{
         if(it.proceso!=='DTG') return it;
         const ccActual=(+it.tintaBlanca||0)+(+it.tintaColor||0);
         if(ccActual>0) return it;
-        const match=lookup[norm(it.descripcion)];
+        const match=_buscarTintaDesc(_tintaDescLookup, it.descripcion);
         if(!match) return it;
         cambio=true;
         return {...it, tintaBlanca:match.tintaBlanca, tintaColor:match.tintaColor};
@@ -5636,10 +5712,12 @@ window.confirmarImportarTintaPorDescripcion=async function(){
       deltaColorTotal+=(totalCcColor-prevTotalCcColor);
       ventasActualizadas++;
     }
-    if(deltaBlancaTotal) await ajustarStockInsumoAuto('blanca', deltaBlancaTotal);
-    if(deltaColorTotal) await ajustarStockInsumoAuto('cmyk', deltaColorTotal);
+    if(descontarStock){
+      if(deltaBlancaTotal) await ajustarStockInsumoAuto('blanca', deltaBlancaTotal);
+      if(deltaColorTotal) await ajustarStockInsumoAuto('cmyk', deltaColorTotal);
+    }
 
-    toast(`✅ Tinta completada en ${ventasActualizadas} venta(s)`);
+    toast(`✅ Tinta completada en ${ventasActualizadas} venta(s)`+(descontarStock?' y descontada del stock':' (sin tocar el stock)'));
     closeModal('modal-importar-tinta-desc');
     // Refrescar la lista de Tinta pendiente (algunas ventas ya no deberían salir)
     if(typeof abrirTintaPendiente==='function') await abrirTintaPendiente();
