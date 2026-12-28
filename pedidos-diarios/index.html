@@ -205,7 +205,9 @@
       <div class="fila-acciones" style="margin-top:18px;">
         <button class="btn btn-primario" id="btnGuardarTodo" onclick="guardarPedido()">Guardar todo</button>
         <button class="btn btn-secundario" onclick="limpiarFormulario()">Limpiar</button>
+        <button class="btn btn-secundario" onclick="mostrarConcentradoAqui('holderConcentradoCaptura')" title="Playeras en blanco que se ocupan con lo ya guardado hoy, por género, color y talla">📋 Concentrado de playeras</button>
       </div>
+      <div id="holderConcentradoCaptura" style="margin-top:14px;"></div>
     </div>
   </div>
   <div class="panel" id="panel-hoy">
@@ -213,10 +215,10 @@
     <div class="card">
       <h2>Pedidos de hoy</h2>
       <div id="tablaHoyCont"><div class="vacio">Cargando...</div></div>
-      <div id="concentradoCont" style="display:none;margin-top:14px;"></div>
+      <div id="holderConcentradoHoy"><div id="concentradoCont" style="display:none;margin-top:14px;"></div></div>
       <div class="fila-acciones">
         <button class="btn btn-verde" onclick="exportarExcel('hoy')">⬇️ Exportar Excel (hoy)</button>
-        <button class="btn btn-secundario" onclick="mostrarConcentrado()" title="Cuántas playeras en blanco se ocupan, por género, color y talla">📋 Concentrado de playeras</button>
+        <button class="btn btn-secundario" onclick="mostrarConcentradoAqui('holderConcentradoHoy')" title="Cuántas playeras en blanco se ocupan, por género, color y talla">📋 Concentrado de playeras</button>
         <button class="btn btn-rojo" id="btnQuitarDuplicados" onclick="limpiarDuplicadosDelDia()" title="Busca renglones repetidos entre tandas (lotes) de hoy">🧹 Quitar duplicados de hoy</button>
       </div>
     </div>
@@ -2369,9 +2371,28 @@ window.autoFotoFila = async function(id, pref){
   }
 };
 
-async function cargarPedidosHoy(){
+/* ---- Conservar la posición de la pantalla al recargar una lista (para no perder en qué renglón ibas) ---- */
+function _guardarScroll(cont){
+  const els=[]; let e=cont;
+  while(e && e!==document.body && e!==document.documentElement){ if(e.scrollTop>0||e.scrollLeft>0) els.push([e,e.scrollTop,e.scrollLeft]); e=e.parentElement; }
+  const inner=[...cont.querySelectorAll("*")].filter(x=>x.scrollTop>0||x.scrollLeft>0).map(x=>[x,x.scrollTop,x.scrollLeft]);
+  // La tabla se vuelve a crear: se guarda también por posición (índice) de los contenedores con scroll
+  const wraps=[...cont.querySelectorAll(".tabla-scroll,.tabla-wrap,.table-wrap")].map(x=>[x.scrollTop,x.scrollLeft]);
+  return {y:window.scrollY, x:window.scrollX, els, inner, wraps};
+}
+function _restaurarScroll(cont, s){
+  if(!s) return;
+  const aplicar=()=>{
+    s.els.forEach(([e,t,l])=>{ e.scrollTop=t; e.scrollLeft=l; });
+    [...cont.querySelectorAll(".tabla-scroll,.tabla-wrap,.table-wrap")].forEach((x,i)=>{ if(s.wraps[i]){ x.scrollTop=s.wraps[i][0]; x.scrollLeft=s.wraps[i][1]; } });
+    window.scrollTo(s.x, s.y);
+  };
+  aplicar(); requestAnimationFrame(aplicar); setTimeout(aplicar, 80);
+}
+async function cargarPedidosHoy(silencioso){
   const cont = document.getElementById("tablaHoyCont");
-  cont.innerHTML = '<div class="vacio">Cargando...</div>';
+  const _pos = silencioso===true ? _guardarScroll(cont) : null;
+  if(!silencioso) cont.innerHTML = '<div class="vacio">Cargando...</div>';
   try{
     const hoy = hoyISO();
     // Ya NO se usa orderBy("orden") aquí: eso excluía automáticamente cualquier
@@ -2385,6 +2406,7 @@ async function cargarPedidosHoy(){
     pedidosHoyCache = priorizarPorLote(pedidosHoyCache);
     pintarResumen(pedidosHoyCache, "resumenHoy");
     pintarTablaPedidos(pedidosHoyCache, cont);
+    _restaurarScroll(cont, _pos);
   }catch(err){ cont.innerHTML = `<div class="vacio">Error: ${err.message}</div>`; }
 }
 function pintarResumen(lista, contenedorId){
@@ -2493,7 +2515,7 @@ async function borrarSeleccionados(contexto){
       await batch.commit();
     }
     mostrarMsg(`🗑 ${ids.length} renglón(es) eliminado(s)`, "ok");
-    if(contexto === "hoy") cargarPedidosHoy(); else buscarHistorico();
+    if(contexto === "hoy") cargarPedidosHoy(true); else buscarHistorico(true);
   }catch(err){
     console.error(err);
     mostrarMsg("Error al eliminar: " + err.message, "error");
@@ -2518,7 +2540,7 @@ async function cambiarCanalSeleccionados(contexto){
       await batch.commit();
     }
     mostrarMsg(`🔄 Canal actualizado en ${ids.length} renglón(es)`, "ok");
-    if(contexto === "hoy") cargarPedidosHoy(); else buscarHistorico();
+    if(contexto === "hoy") cargarPedidosHoy(true); else buscarHistorico(true);
   }catch(err){
     console.error(err);
     mostrarMsg("Error al cambiar canal: " + err.message, "error");
@@ -2707,7 +2729,7 @@ async function guardarEdicionPedido(){
     avisarSinMatchPlayeras([sinMatch]);
     _pedidoEnEdicionOriginal = null;
     cerrarModalEditar();
-    if(origen === "hoy") cargarPedidosHoy(); else buscarHistorico();
+    if(origen === "hoy") cargarPedidosHoy(true); else buscarHistorico(true);
   }catch(err){ mostrarMsg("Error al actualizar: " + err.message, "error"); }
 }
 async function eliminarPedido(id, origen){
@@ -2721,7 +2743,7 @@ async function eliminarPedido(id, origen){
     }
     await db.collection(COLECCION).doc(id).delete();
     mostrarMsg("🗑 Pedido eliminado", "ok");
-    if(origen === "hoy") cargarPedidosHoy(); else buscarHistorico();
+    if(origen === "hoy") cargarPedidosHoy(true); else buscarHistorico(true);
   }catch(err){ mostrarMsg("Error al eliminar: " + err.message, "error"); }
 }
 
@@ -2820,7 +2842,7 @@ async function limpiarDuplicadosDelDia(){
 }
 
 let historicoCache = [];
-async function buscarHistorico(){
+async function buscarHistorico(silencioso){
   const desde = document.getElementById("hDesde").value;
   const hasta = document.getElementById("hHasta").value;
   const clienteFiltro = document.getElementById("hCliente").value.trim().toLowerCase();
@@ -2828,7 +2850,8 @@ async function buscarHistorico(){
   const loteFiltro = document.getElementById("hLote").value.trim().toUpperCase();
   const cont = document.getElementById("tablaHistCont");
   if(!desde || !hasta){ mostrarMsg("Elige fecha 'Desde' y 'Hasta'.", "error"); return; }
-  cont.innerHTML = '<div class="vacio">Buscando...</div>';
+  const _pos = silencioso===true ? _guardarScroll(cont) : null;
+  if(!silencioso) cont.innerHTML = '<div class="vacio">Buscando...</div>';
   try{
     let query = db.collection(COLECCION).where("fecha",">=",desde).where("fecha","<=",hasta).orderBy("fecha","desc");
     const snap = await query.get();
@@ -2865,6 +2888,7 @@ async function buscarHistorico(){
     html += "</tbody></table>";
     cont.innerHTML = html;
     document.getElementById("accionesHist").style.display = "flex";
+    _restaurarScroll(cont, _pos);
   }catch(err){ cont.innerHTML = `<div class="vacio">Error: ${err.message}</div>`; }
 }
 
@@ -3346,8 +3370,11 @@ function resumenMLTexto(r, nOrdenes){
     const f = mo.flex, o = mo.otraFecha + mo.otraLogistica;
     if(f) omit.push(`${f} Flex`);
     if(o) omit.push(`${o} de otra colecta/fecha`);
+    if(mo.noListos) omit.push(`${mo.noListos} que no están listos`);
   }
   if(omit.length) partes.push("Omitidos: "+omit.join(", "));
+  const det = window._mlDetalle||{};
+  if(Object.keys(det).length) partes.push("Detalle de omitidos: "+Object.entries(det).map(([k,n])=>`${k} ×${n}`).join(" | "));
   const ojo = [];
   if(r.sinGenero) ojo.push(`${r.sinGenero} sin género (rojo)`);
   if(r.sinDescripcion) ojo.push(`${r.sinDescripcion} con descripción por revisar (naranja)`);
@@ -3379,7 +3406,7 @@ window.traerPedidosML = async function(){
     const dc = new Date(); if((document.getElementById("mlColectaDia")||{}).value !== "hoy") dc.setDate(dc.getDate()+1);
     const colecta = iso(dc);
     const todas = [];
-    window._mlOmitidos = {flex:0, otraFecha:0, noListos:0, otraLogistica:0}; window._mlFechaDesconocida = 0;
+    window._mlOmitidos = {flex:0, otraFecha:0, noListos:0, otraLogistica:0}; window._mlFechaDesconocida = 0; window._mlDetalle = {};
     // Un día de ventas a la vez (el servidor responde por lotes chicos para no pasarse del límite gratuito).
     // Las ventas de los últimos 4 días cubren lo que aún espera colecta.
     for(let atras = 3; atras >= 0; atras--){
@@ -3395,6 +3422,7 @@ window.traerPedidosML = async function(){
         todas.push(...(data.ordenes||[]));
         Object.keys(window._mlOmitidos).forEach(k=> window._mlOmitidos[k] += (data.omitidos&&data.omitidos[k])||0);
         window._mlFechaDesconocida += data.fechaDesconocida||0;
+        Object.entries(data.omitidosDetalle||{}).forEach(([k,n])=>{ window._mlDetalle[k] = (window._mlDetalle[k]||0)+n; });
         if(!data.hayMas) break;
         offset = data.siguienteOffset;
       }
@@ -3422,6 +3450,83 @@ window.ponerCaballeroAVacios = function(){
   mostrarMsg(n ? `👔 ${n} renglón(es) quedaron como Caballero.` : "No hay renglones sin género.", "ok");
 };
 
+
+/* ---------- Marca y modelo por defecto (Yazbek) según género/color ---------- */
+// Caballero→C0300, Niño→N0300, Juvenil→J0300, Dama→D0300 (marca Yazbek, modelo "Otro").
+// Dama en Negro o Blanco se queda en Euro Cotton. Si Felipe cambia a mano marca/modelo de un renglón, ya no se toca.
+const MODELO_YAZBEK_POR_GENERO = {"Caballero":"C0300","Niño":"N0300","Juvenil":"J0300","Dama":"D0300"};
+function marcaModeloPorDefecto(id, pref){
+  const tr = document.getElementById(id);
+  if(!tr || tr.dataset.marcaManual === "1") return;
+  const q = c => tr.querySelector("."+pref+c);
+  if(!q("marca") || !q("modelo") || !q("genero")) return;
+  const genero = q("genero").value;
+  let color = q("color") ? q("color").value : "";
+  if(color === "Otro" && q("color-otro")) color = q("color-otro").value.trim();
+  const euro = genero === "Dama" && (color === "Negro" || color === "Blanco");
+  const marca = euro ? "Euro Cotton" : "Yazbek";
+  q("marca").value = marca;
+  if(q("marca-otro")) q("marca-otro").style.display = "none";
+  q("modelo").innerHTML = opcionesModelo(marca, "");
+  const mod = euro ? "" : (MODELO_YAZBEK_POR_GENERO[genero] || "");
+  const otro = q("modelo-otro");
+  if(mod){
+    q("modelo").value = "Otro";
+    if(otro){ otro.value = mod; otro.style.display = "block"; }
+  } else {
+    q("modelo").value = "";
+    if(otro){ otro.value = ""; otro.style.display = "none"; }
+  }
+}
+document.addEventListener("change", e=>{
+  const t = e.target;
+  if(t && t.matches && t.matches(".it-marca,.it-modelo,.it-marca-otro,.it-modelo-otro,.nh-marca,.nh-modelo,.nh-marca-otro,.nh-modelo-otro")){
+    const tr = t.closest("tr"); if(tr) tr.dataset.marcaManual = "1";
+  }
+});
+(function(){
+  const _gen = onGeneroFilaChange; window.onGeneroFilaChange = function(id){ _gen(id); marcaModeloPorDefecto(id, "it-"); };
+  const _col = onColorFilaChange; window.onColorFilaChange = function(id){ _col(id); marcaModeloPorDefecto(id, "it-"); };
+  const _genNH = onGeneroFilaChangeNH; window.onGeneroFilaChangeNH = function(id){ _genNH(id); marcaModeloPorDefecto(id, "nh-"); };
+  const _colNH = onColorFilaChangeNH; window.onColorFilaChangeNH = function(id){ _colNH(id); marcaModeloPorDefecto(id, "nh-"); };
+  const _fila = agregarFilaItem;
+  window.agregarFilaItem = function(valores){
+    _fila(valores);
+    const tr = document.getElementById("itemsBody").lastElementChild;
+    if(!tr) return;
+    if(valores && (valores.marca || valores.modelo)) tr.dataset.marcaManual = "1"; else marcaModeloPorDefecto(tr.id, "it-");
+  };
+  const _filaNH = agregarFilaNuevaHoy;
+  window.agregarFilaNuevaHoy = function(){
+    _filaNH();
+    const tr = document.getElementById("nuevosHoyBody").lastElementChild;
+    if(tr) marcaModeloPorDefecto(tr.id, "nh-");
+  };
+  const _rest = restaurarFilaBorrador;
+  window.restaurarFilaBorrador = function(tr, pref, f){ _rest(tr, pref, f); tr.dataset.marcaManual = "1"; };
+  const _cab = ponerCaballeroAVacios;
+  window.ponerCaballeroAVacios = function(){
+    _cab();
+    document.querySelectorAll("#itemsBody tr").forEach(tr=>marcaModeloPorDefecto(tr.id, "it-"));
+  };
+})();
+
+
+// El concentrado se puede abrir desde "Capturar pedido" o desde "Pedidos de hoy": usa lo YA GUARDADO hoy.
+window.mostrarConcentradoAqui = async function(holderId){
+  const holder = document.getElementById(holderId), cont = document.getElementById("concentradoCont");
+  if(!holder || !cont) return;
+  if(cont.parentElement !== holder) holder.appendChild(cont);
+  cont.style.display = "block";
+  cont.innerHTML = '<div class="vacio">Calculando…</div>';
+  try{ await cargarPedidosHoy(); }catch(e){ console.error(e); }
+  if(!pedidosHoyCache || !pedidosHoyCache.length){
+    cont.style.display = "none";
+    mostrarMsg("Hoy todavía no hay pedidos guardados. Primero dale 'Guardar todo'. (Solo cuenta lo guardado con fecha de hoy.)", "error");
+    return;
+  }
+  mostrarConcentrado();
+};
 mostrarFechaHoy();
 limpiarFormulario();
 
