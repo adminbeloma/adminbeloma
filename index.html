@@ -4813,6 +4813,7 @@ window.guardarVenta=async function(){
   renderVentas();
   renderDashboard();
   actualizarFilaRevisarNombres(data);   // si el reporte "Revisar nombres" está abierto detrás
+  actualizarFilaVentasSinTotal(data);   // y lo mismo con "Ventas sin total"
   // Si el modal de "Tinta pendiente" está abierto detrás (se llegó aquí
   // desde el botón "✏️ Capturar tinta"), se refresca esa lista sin cerrarla
   // — la venta que se acaba de guardar sale sola si ya no le falta la tinta.
@@ -5407,6 +5408,11 @@ function _ventasSinTotalFiltradas(){
   });
 }
 window.renderVentasSinTotal=function(){
+  const _w=document.querySelector('#modal-ventas-sin-total .table-wrap'); const _t=_w?_w.scrollTop:0;
+  _renderVentasSinTotalInt();
+  const _w2=document.querySelector('#modal-ventas-sin-total .table-wrap'); if(_w2) _w2.scrollTop=_t;
+};
+function _renderVentasSinTotalInt(){
   const lista=_ventasSinTotalFiltradas();
   const tbody=document.getElementById('tabla-ventas-sin-total');
   document.getElementById('vst-contador').textContent=`${lista.length} venta(s)`;
@@ -5414,9 +5420,22 @@ window.renderVentasSinTotal=function(){
   tbody.innerHTML=lista.slice(0,500).map(v=>`<tr>
     <td>${fmtFecha(v.fecha)}</td><td style="font-size:12px;">${v.folio||'—'}</td><td>${v.cliente||'—'}</td>
     <td>${v.canal||'—'}</td><td style="font-size:12px;max-width:300px;">${(v.producto||'—').toString().slice(0,110)}</td>
-    <td><button class="btn btn-ghost btn-sm" onclick="closeModal('modal-ventas-sin-total');openVentaModal('edit','${v.id}')">👁️ Ver</button></td>
+    <td><button class="btn btn-ghost btn-sm" onclick="openVentaModal('edit','${v.id}')">👁️ Ver</button></td>
   </tr>`).join('')+(lista.length>500?`<tr><td colspan="6" style="text-align:center;color:var(--ink-soft);font-size:12px;">Se muestran las primeras 500 — usa el buscador o "Exportar Excel" para ver todas.</td></tr>`:'');
-};
+}
+// Se llama al guardar una venta: si "Ventas sin total" está abierto detrás, actualiza solo esa fila
+function actualizarFilaVentasSinTotal(data){
+  const m=document.getElementById('modal-ventas-sin-total');
+  if(!m||!m.classList.contains('open')||!data) return;
+  const i=_ventasSinTotalCache.findIndex(v=>v.id===data.id);
+  if(i<0) return;
+  if(+data.total>0) _ventasSinTotalCache.splice(i,1); else _ventasSinTotalCache[i]=data;
+  const sel=document.getElementById('vst-canal'); const canal=sel.value;
+  const canales=[...new Set(_ventasSinTotalCache.map(v=>v.canal||'—'))].sort();
+  sel.innerHTML='<option value="">Todos los canales ('+_ventasSinTotalCache.length+')</option>'+canales.map(c=>`<option value="${c}">${c} (${_ventasSinTotalCache.filter(v=>(v.canal||'—')===c).length})</option>`).join('');
+  sel.value=canales.includes(canal)?canal:'';
+  renderVentasSinTotal();
+}
 window.exportarVentasSinTotal=function(){
   const lista=_ventasSinTotalFiltradas();
   if(!lista.length){ toast('No hay ventas que exportar'); return; }
