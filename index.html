@@ -322,6 +322,7 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
         <input type="file" id="input-sync-anual-ml" accept=".xlsx" style="display:none;" onchange="sincronizarExcelAnualML(this.files[0])">
         <button class="btn btn-sm" style="background:#8a1f1f;color:#fff;" onclick="abrirVentasMLSinProducto()">🧹 Revisar ventas ML sin producto</button>
         <button class="btn btn-ghost" title="Ventas con total en $0 (las que faltan por completar con el Excel de Mercado Libre)" onclick="abrirVentasSinTotal()">💲 Ventas sin total</button>
+        <button class="btn btn-ghost" title="Reporte: ventas sin nombre, sin ciudad o con nombre que no parece real" onclick="abrirRevisarNombres()">👤 Revisar nombres</button>
         <button class="btn btn-ghost" onclick="abrirTintaPendiente()">🖨️ Tinta pendiente</button>
         <button class="btn btn-accent" onclick="openVentaModal()">+ Nueva Venta</button>
       </div>
@@ -2986,6 +2987,55 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
   </div>
 </div>
 
+<!-- MODAL REVISAR NOMBRES Y CIUDADES -->
+<div class="modal-overlay" id="modal-revisar-nombres">
+  <div class="modal" style="max-width:1100px;">
+    <div class="modal-header">
+      <h2>👤 Revisar nombres y ciudades</h2>
+      <button class="modal-close" onclick="closeModal('modal-revisar-nombres')">×</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--ink-soft);margin:-4px 0 10px;">
+        Busca ventas sin nombre, con nombre que no parece real, sin ciudad o con la ciudad incompleta.
+        Es una revisión automática: marca <strong>sospechosos</strong>, no es una certeza. Con "✏️ Corregir" abres la venta.
+      </p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+        <label style="font-size:12px;">Desde <input type="date" id="rn-desde" style="border:1.5px solid var(--border);border-radius:8px;padding:5px 8px;font-size:13px;"></label>
+        <label style="font-size:12px;">Hasta <input type="date" id="rn-hasta" style="border:1.5px solid var(--border);border-radius:8px;padding:5px 8px;font-size:13px;"></label>
+        <button class="btn btn-accent btn-sm" onclick="revisarNombres()">🔍 Revisar</button>
+        <button class="btn btn-ghost btn-sm" onclick="revisarNombres('anio')">📅 Todo el año</button>
+      </div>
+      <div id="rn-resumen" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+        <select id="rn-tipo" onchange="renderRevisarNombres()" style="border:1.5px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;">
+          <option value="">Todos los problemas</option>
+          <option value="sinNombre">Sin nombre</option>
+          <option value="nombreRaro">Nombre que no parece real</option>
+          <option value="unaPalabra">Nombre incompleto (una sola palabra)</option>
+          <option value="formato">Todo en mayúsculas o minúsculas</option>
+          <option value="sinCiudad">Sin ciudad</option>
+          <option value="ciudadIncompleta">Ciudad incompleta (sin estado)</option>
+          <option value="ciudadRara">Ciudad que no parece real</option>
+        </select>
+        <select id="rn-canal" onchange="renderRevisarNombres()" style="border:1.5px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;"><option value="">Todos los canales</option></select>
+        <input type="text" id="rn-buscar" placeholder="🔍 Buscar cliente, folio, ciudad..." oninput="renderRevisarNombres()" style="border:1.5px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;min-width:220px;">
+        <span id="rn-contador" style="font-weight:700;"></span>
+        <button class="btn btn-ghost btn-sm" onclick="exportarRevisarNombres()">⬇️ Exportar Excel</button>
+      </div>
+      <div class="table-wrap" style="max-height:52vh;overflow:auto;">
+        <table>
+          <thead><tr><th>Fecha</th><th>Folio</th><th>Cliente</th><th>Ciudad</th><th>Canal</th><th>Problema</th><th></th></tr></thead>
+          <tbody id="tabla-revisar-nombres"></tbody>
+        </table>
+      </div>
+      <div id="rn-empty" class="empty-state" style="display:none;"><div class="icon">✅</div><p>No hay problemas con ese filtro.</p></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-accent" onclick="closeModal('modal-revisar-nombres')">Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL VENTAS SIN TINTA CAPTURADA -->
 <div class="modal-overlay" id="modal-tinta-pendiente">
   <div class="modal" style="max-width:820px;">
@@ -3041,6 +3091,7 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
         Busca, entre las ventas DTG con tinta pendiente, aquellas cuya descripción coincida <strong>exactamente</strong> (sin importar mayúsculas, acentos ni signos) con alguna fila del Excel (sirve el <em>Costos_Beloma.xlsx</em> o uno con Descripcion / TintaBlanca / TintaColor), y les llena el cc de tinta blanca y color. Si la descripción solo es <strong>parecida</strong> (ej. una variante "niño" o "juvenil"), te pregunta cuál aplicar. Las ventas que ya tienen tinta no se tocan. Al final te pregunta si también descuentas del stock de tinta.
       </div>
       <div id="itd-resumen" style="margin-bottom:14px;"></div>
+      <div id="itd-progreso" style="display:none;margin-bottom:14px;"></div>
       <div id="itd-preview" style="max-height:420px;overflow-y:auto;"></div>
     </div>
     <div class="modal-footer">
@@ -5355,6 +5406,114 @@ window.exportarVentasSinTotal=function(){
 };
 
 
+// ═══ REVISAR NOMBRES Y CIUDADES ═══
+const RN_ETIQ={sinNombre:'Sin nombre',nombreRaro:'Nombre no parece real',unaPalabra:'Nombre incompleto',formato:'Mayúsculas/minúsculas',sinCiudad:'Sin ciudad',ciudadIncompleta:'Ciudad sin estado',ciudadRara:'Ciudad no parece real'};
+const RN_GENERICOS=['publico en general','publico general','mostrador','cliente','cliente general','sin nombre','n/a','na','ninguno','x','xx','xxx','s/n'];
+const RN_BASURA=/^(test|prueba|asdf|asd|qwerty|xxxx*|aaaa*|zzzz*|sdf|jjj+|hola|nombre|cliente \d*)$/i;
+function _sinAcentosRN(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim(); }
+function _palabraRara(w){
+  const l=_sinAcentosRN(w).replace(/[^a-z]/g,'');
+  if(l.length===0) return true;
+  if(l.length===1) return false;                         // iniciales (A., Ñ)
+  if(/(.)\1\1/.test(l)) return true;                       // aaa, xxx
+  if(/[^aeiouy]{5,}/.test(l)) return true;                 // 5 consonantes seguidas
+  if(l.length>=5){ const v=(l.match(/[aeiouy]/g)||[]).length/l.length; if(v<0.12||v>0.85) return true; }
+  if(RN_BASURA.test(l)) return true;
+  return false;
+}
+function diagnosticarClienteCiudad(v){
+  const probs=[];
+  const nombre=String(v.cliente||'').trim();
+  const nn=_sinAcentosRN(nombre);
+  if(!nombre || nn==='—' || nn==='-' || RN_GENERICOS.includes(nn)) probs.push('sinNombre');
+  else {
+    const palabras=nombre.split(/\s+/).filter(Boolean);
+    const letras=nombre.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g,'');
+    if(/\d/.test(nombre) || /[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s.'’\-]/.test(nombre) || letras.length<3 || palabras.some(_palabraRara) || RN_BASURA.test(nn)) probs.push('nombreRaro');
+    else if(palabras.length<2) probs.push('unaPalabra');
+    if(letras.length>=4 && (nombre===nombre.toUpperCase() || nombre===nombre.toLowerCase())) probs.push('formato');
+  }
+  const canal=_sinAcentosRN(v.canal);
+  const necesitaCiudad=canal.includes('mercado') || canal.includes('foran') || canal.includes('envio') || canal.includes('shopify') || canal.includes('tienda') || (v.ciudad!==undefined && String(v.ciudad||'').trim());
+  const ciudad=String(v.ciudad||'').trim();
+  if(!ciudad){ if(necesitaCiudad && !canal.startsWith('local')) probs.push('sinCiudad'); }
+  else {
+    if(/\d{4,}/.test(ciudad) || /^[A-Z]\d{8,}/.test(ciudad) || ciudad.split(/[,\s\/]+/).filter(w=>/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/.test(w)).some(_palabraRara)) probs.push('ciudadRara');
+    else if(!ciudad.includes(',') && (canal.includes('mercado')||canal.includes('foran'))) probs.push('ciudadIncompleta');
+  }
+  return probs;
+}
+let _rnCache=[];
+window.abrirRevisarNombres=function(){
+  const hoyISO=hoy();
+  const d=new Date(); d.setDate(d.getDate()-30);
+  document.getElementById('rn-hasta').value=hoyISO;
+  document.getElementById('rn-desde').value=d.toISOString().slice(0,10);
+  _rnCache=[];
+  document.getElementById('rn-resumen').innerHTML='<span style="font-size:12px;color:var(--ink-soft);">Elige las fechas y pulsa 🔍 Revisar.</span>';
+  document.getElementById('tabla-revisar-nombres').innerHTML='';
+  document.getElementById('rn-contador').textContent='';
+  document.getElementById('rn-empty').style.display='none';
+  openModal('modal-revisar-nombres');
+};
+window.revisarNombres=async function(modo){
+  let desde=document.getElementById('rn-desde').value, hasta=document.getElementById('rn-hasta').value;
+  if(modo==='anio'){ desde=new Date().getFullYear()+'-01-01'; hasta=hoy(); document.getElementById('rn-desde').value=desde; document.getElementById('rn-hasta').value=hasta; }
+  if(!desde||!hasta){ toast('⚠️ Elige las fechas'); return; }
+  const dias=(new Date(hasta)-new Date(desde))/86400000;
+  if(dias>60 && !confirm('Vas a revisar '+Math.round(dias)+' días de ventas. Esto lee todas esas ventas de la base de datos (puede gastar bastante de tu cuota diaria de Firebase). ¿Continuar?')) return;
+  mostrarProgreso('⏳ Revisando nombres y ciudades...', desde+' a '+hasta);
+  try{
+    const snap=await getDocs(query(collection(db,'pl_ventas'), where('fecha','>=',desde), where('fecha','<=',hasta)));
+    const todas=snap.docs.map(d=>({...d.data(), id:d.id}));
+    _rnCache=[];
+    todas.forEach(v=>{ const pr=diagnosticarClienteCiudad(v); if(pr.length) _rnCache.push({v,pr}); });
+    _rnCache.sort((a,b)=>String(b.v.fecha).localeCompare(String(a.v.fecha)));
+    const canales=[...new Set(_rnCache.map(x=>x.v.canal||'—'))].sort();
+    document.getElementById('rn-canal').innerHTML='<option value="">Todos los canales</option>'+canales.map(c=>`<option value="${c}">${c}</option>`).join('');
+    const cnt={}; _rnCache.forEach(x=>x.pr.forEach(k=>cnt[k]=(cnt[k]||0)+1));
+    document.getElementById('rn-resumen').innerHTML=
+      `<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:var(--cream,#f3efe6);">Revisadas: <strong>${todas.length}</strong></span>`+
+      `<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:#fde8e8;">Con algún problema: <strong>${_rnCache.length}</strong></span>`+
+      Object.keys(RN_ETIQ).map(k=>`<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:#f3efe6;cursor:pointer;" onclick="document.getElementById('rn-tipo').value='${k}';renderRevisarNombres()">${RN_ETIQ[k]}: <strong>${cnt[k]||0}</strong></span>`).join('');
+    document.getElementById('rn-tipo').value=''; document.getElementById('rn-canal').value=''; document.getElementById('rn-buscar').value='';
+  }catch(err){ console.error(err); ocultarProgreso(); toast('⚠️ Error al revisar: '+err.message); return; }
+  ocultarProgreso();
+  renderRevisarNombres();
+};
+function _rnFiltradas(){
+  const tipo=document.getElementById('rn-tipo').value, canal=document.getElementById('rn-canal').value;
+  const t=normBusqueda(document.getElementById('rn-buscar').value||'').split(/\s+/).filter(Boolean);
+  return _rnCache.filter(({v,pr})=>{
+    if(tipo && !pr.includes(tipo)) return false;
+    if(canal && (v.canal||'—')!==canal) return false;
+    if(!t.length) return true;
+    const txt=normBusqueda(`${v.cliente||''} ${v.folio||''} ${v.ciudad||''}`);
+    return t.every(k=>txt.includes(k));
+  });
+}
+window.renderRevisarNombres=function(){
+  const lista=_rnFiltradas();
+  document.getElementById('rn-contador').textContent=`${lista.length} venta(s)`;
+  document.getElementById('rn-empty').style.display=lista.length?'none':'block';
+  const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  document.getElementById('tabla-revisar-nombres').innerHTML=lista.slice(0,500).map(({v,pr})=>`<tr>
+    <td>${fmtFecha(v.fecha)}</td><td style="font-size:12px;">${esc(v.folio)||'—'}</td>
+    <td>${esc(v.cliente)||'<span style="color:#b00;">(vacío)</span>'}</td>
+    <td style="font-size:12px;">${esc(v.ciudad)||'<span style="color:#b00;">(vacía)</span>'}</td>
+    <td>${esc(v.canal)||'—'}</td>
+    <td style="font-size:11px;">${pr.map(k=>`<span style="display:inline-block;margin:1px 2px;padding:2px 7px;border-radius:10px;background:#fff1d6;border:1px solid #e8c77a;">${RN_ETIQ[k]}</span>`).join('')}</td>
+    <td><button class="btn btn-ghost btn-sm" onclick="closeModal('modal-revisar-nombres');openVentaModal('edit','${v.id}')">✏️ Corregir</button></td>
+  </tr>`).join('')+(lista.length>500?`<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);font-size:12px;">Se muestran las primeras 500 — filtra o usa "Exportar Excel" para ver todas.</td></tr>`:'');
+};
+window.exportarRevisarNombres=function(){
+  const lista=_rnFiltradas();
+  if(!lista.length){ toast('No hay nada que exportar'); return; }
+  const ws=XLSX.utils.aoa_to_sheet([['Fecha','Folio','Cliente','Ciudad','Canal','Problema','Producto'],...lista.map(({v,pr})=>[v.fecha,v.folio||'',v.cliente||'',v.ciudad||'',v.canal||'',pr.map(k=>RN_ETIQ[k]).join(' | '),v.producto||''])]);
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Revisar nombres');
+  XLSX.writeFile(wb,`revisar_nombres_${hoy()}.xlsx`);
+};
+
 const PROCESOS_SIN_TINTA=['Bordado','Serigrafía','Vinil','DTF'];
 window.enviarTicketWA=function(){
   const folio=document.getElementById('v-folio').value||'—';
@@ -5731,7 +5890,7 @@ function calcularSimilaresTintaDesc(){
 }
 window.elegirSimilarTintaDesc=function(clave, valor){
   const s=_tintaDescSimilares.get(clave); if(!s) return;
-  s.elegido=valor;
+  s.elegido=valor; s.revisado=!!valor;   // solo cuenta como revisada si elegiste un archivo ("No aplicar" no cuenta)
   // quita el alias anterior y pone el nuevo
   delete _tintaDescLookup[clave];
   if(valor && _tintaDescLookup[valor]) _tintaDescLookup[clave]={..._tintaDescLookup[valor], alias:true};
@@ -5792,6 +5951,17 @@ window.importarTintaPorDescripcion=async function(file){
 };
 
 function renderPreviewImportarTintaDesc(){
+  // Guarda dónde estaba el scroll para no mandarte hasta arriba al corregir una descripción
+  const _sc=['itd-preview','itd-sim-scroll'].map(id=>{ const e=document.getElementById(id); return [id,e?e.scrollTop:0]; });
+  const _mb=document.querySelector('#modal-importar-tinta-desc .modal-body'); const _mbTop=_mb?_mb.scrollTop:0;
+  const _tw=document.querySelector('#itd-preview .table-wrap'); const _twTop=_tw?_tw.scrollTop:0;
+  try{ _renderPreviewImportarTintaDescInt(); } finally {
+    if(_mb) _mb.scrollTop=_mbTop;
+    _sc.forEach(([id,t])=>{ const e=document.getElementById(id); if(e) e.scrollTop=t; });
+    const tw2=document.querySelector('#itd-preview .table-wrap'); if(tw2) tw2.scrollTop=_twTop;
+  }
+}
+function _renderPreviewImportarTintaDescInt(){
   const filas=[];
   _tintaDescMatches.forEach(({venta})=>{
     (venta.items||[]).forEach(it=>{
@@ -5806,11 +5976,13 @@ function renderPreviewImportarTintaDesc(){
     });
   });
 
+  const _simRev=[..._tintaDescSimilares.values()].filter(s=>s.revisado).length;
+  const _simPend=_tintaDescSimilares.size-_simRev;
   document.getElementById('itd-resumen').innerHTML=`
     <div style="display:flex;gap:24px;flex-wrap:wrap;background:var(--bg);border-radius:8px;padding:12px 16px;">
       <div><div style="font-size:11px;color:var(--ink-soft);">Ventas afectadas</div><strong>${_tintaDescMatches.length}</strong></div>
       <div><div style="font-size:11px;color:var(--ink-soft);">Líneas que van a llenarse</div><strong>${filas.length}</strong></div>
-      <div><div style="font-size:11px;color:var(--ink-soft);">Descripciones parecidas por revisar</div><strong>${_tintaDescSimilares.size}</strong></div>
+      <div><div style="font-size:11px;color:var(--ink-soft);">Descripciones parecidas por revisar</div><strong style="color:${_simPend===0?'#2e7d32':'inherit'};">${_simPend}</strong> <span style="font-size:11px;color:var(--ink-soft);">de ${_tintaDescSimilares.size} · ${_simRev} revisada(s)</span></div>
     </div>`;
 
   const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
@@ -5819,9 +5991,9 @@ function renderPreviewImportarTintaDesc(){
     htmlSim=`<div style="border:1.5px solid var(--gold,#c9a227);border-radius:8px;padding:10px 12px;margin-bottom:14px;">
       <div style="font-weight:700;font-size:13px;margin-bottom:4px;">🤔 Descripciones que no coinciden exacto pero hay una parecida</div>
       <div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Elige cuál aplicar. Si no estás seguro, déjalo en "No aplicar".</div>
-      <div style="max-height:220px;overflow-y:auto;"><table><thead><tr><th>En tus ventas</th><th>Pzas</th><th>Aplicar la tinta de…</th></tr></thead><tbody>`+
-      [..._tintaDescSimilares.entries()].map(([k,s])=>`<tr>
-        <td style="font-size:12px;">${esc(s.descripcion)}${s.genero?` <span style="color:var(--ink-soft);">(${esc(s.genero)})</span>`:''}</td>
+      <div id="itd-sim-scroll" style="max-height:220px;overflow-y:auto;"><table><thead><tr><th>En tus ventas</th><th>Pzas</th><th>Aplicar la tinta de…</th></tr></thead><tbody>`+
+      [..._tintaDescSimilares.entries()].map(([k,s])=>`<tr style="${s.revisado?'background:#e8f5e9;':''}">
+        <td style="font-size:12px;">${s.revisado?'✅ ':''}${esc(s.descripcion)}${s.genero?` <span style="color:var(--ink-soft);">(${esc(s.genero)})</span>`:''}</td>
         <td>${s.lineas}</td>
         <td><select style="font-size:12px;max-width:340px;" onchange="elegirSimilarTintaDesc('${k}',this.value)">
           <option value="">— No aplicar —</option>
@@ -5861,8 +6033,13 @@ window.confirmarImportarTintaPorDescripcion=async function(){
   const descontarStock=confirm(`Se va a llenar la tinta de ${_tintaDescMatches.length} venta(s): ${ccB.toFixed(0)} cc de blanca y ${ccC.toFixed(0)} cc de color.\n\n¿Quieres que TAMBIÉN se descuente del inventario de tinta (stock)?\n\nAceptar = sí, descontar del stock\nCancelar = solo llenar las ventas, sin tocar el stock`);
   btn.disabled=true; btn.textContent='⏳ Aplicando...';
   let ventasActualizadas=0, deltaBlancaTotal=0, deltaColorTotal=0;
+  const totalAplicar=_tintaDescMatches.length; let procesadas=0;
+  const barra=document.getElementById('itd-progreso'); barra.style.display='block';
+  const pintarAvance=()=>{ const pct=totalAplicar?Math.round(procesadas*100/totalAplicar):100; barra.innerHTML=`<div style="font-size:13px;font-weight:700;margin-bottom:4px;">⏳ Aplicando tinta: ${procesadas} de ${totalAplicar} ventas · faltan ${totalAplicar-procesadas} (${pct}%)</div><div style="height:10px;background:#e5e0d3;border-radius:6px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:#2e7d32;"></div></div><div style="font-size:11px;color:var(--ink-soft);margin-top:3px;">No cierres ni recargues esta pestaña hasta que termine.</div>`; btn.textContent=`⏳ ${procesadas} de ${totalAplicar}`; };
+  pintarAvance();
   try{
     for(const {venta} of _tintaDescMatches){
+      procesadas++; if(procesadas%5===0||procesadas===totalAplicar) pintarAvance();
       const v=venta;
       let cambio=false;
       const itemsActualizados=(v.items||[]).map(it=>{
@@ -5916,6 +6093,7 @@ window.confirmarImportarTintaPorDescripcion=async function(){
     console.error('Error aplicando tinta por descripción:', err);
     toast('⚠️ Ocurrió un error — revisa la consola');
   }
+  barra.style.display='none';
   btn.disabled=false; btn.textContent='💾 Confirmar y aplicar';
 };
 
