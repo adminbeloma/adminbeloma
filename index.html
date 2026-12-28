@@ -3837,6 +3837,13 @@ window.openVentaModal=async function(tipo, ventaId){
 
   document.getElementById('modal-venta-title').textContent='Nueva Venta';
 
+  if(tipo==='edit' && ventaId && !ventaPorId(ventaId)){
+    try{
+      const s=await getDoc(doc(db,'pl_ventas',ventaId));
+      if(s.exists()) _ventasExtra.set(ventaId,{...s.data(),id:s.id});
+      else { toast('⚠️ No encontré esa venta (¿ya se borró?)'); return; }
+    }catch(err){ console.error(err); toast('⚠️ No se pudo abrir la venta: '+err.message); return; }
+  }
   if(tipo==='edit' && ventaId) {
     const v = ventaPorId(ventaId);
     if(v){
@@ -4790,7 +4797,9 @@ window.guardarVenta=async function(){
   // con fecha pasada si ya hay 50+ ventas más recientes) — solo actualizamos
   // esta venta en memoria, respetando el filtro de fecha que se esté viendo.
   const idxVentaGuardada=ventas.findIndex(v=>v.id===id);
-  if(idxVentaGuardada>=0) ventas[idxVentaGuardada]=data; else ventas.unshift(data);
+  if(idxVentaGuardada>=0) ventas[idxVentaGuardada]=data;
+  else if(_ventasExtra.has(id)) _ventasExtra.set(id,data);   // venta vieja abierta desde un reporte: no se mete a la lista de pantalla
+  else ventas.unshift(data);
   renderVentas();
   renderDashboard();
   actualizarFilaRevisarNombres(data);   // si el reporte "Revisar nombres" está abierto detrás
@@ -6218,8 +6227,10 @@ function textoBuscableVenta(v){
   try{ Object.defineProperty(v,'_txtBusq',{value:txt,enumerable:false,configurable:true,writable:true}); }catch(e){}
   return txt;
 }
+// Ventas viejas que no están cargadas en pantalla (por ejemplo, abiertas desde el reporte de nombres): se bajan una por una de Firebase
+const _ventasExtra=new Map();
 function ventaPorId(id){
-  return ventas.find(x=>x.id===id) || (_ventasBusq&&_ventasBusq.lista.find(x=>x.id===id)) || null;
+  return ventas.find(x=>x.id===id) || (_ventasBusq&&_ventasBusq.lista.find(x=>x.id===id)) || _ventasExtra.get(id) || null;
 }
 function ventasBaseParaBusqueda(hayTexto){
   if(!hayTexto || !_ventasBusq) return ventas;
