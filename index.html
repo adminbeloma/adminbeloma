@@ -5055,8 +5055,33 @@ function _generoExcelAnual(t){
   if(t.startsWith('beb')) return 'Bebé';
   return '';
 }
+function _clave16(f){ const m=String(f||'').match(/\d{16}/); return m?m[0]:''; }
+function _normItemML(s){ return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,''); }
+// A cada pieza de la venta le pone el neto de SU renglón del Excel (sin repartir nada: el Excel ya trae el neto de cada renglón).
+// Se empareja por descripción+talla+color, luego por descripción, y al final por orden. Si no hay el mismo número de piezas y renglones, no toca los precios.
+function asignarPreciosItemsML(items, filasDoc){
+  if(!Array.isArray(items)||!items.length||items.length!==filasDoc.length) return null;
+  const usados=new Set(), out=items.map(()=>null);
+  const clave=(d,t,c)=>_normItemML(d)+'|'+_normItemML(t)+'|'+_normItemML(c);
+  const buscar=(fn)=>items.forEach((it,i)=>{
+    if(out[i]!==null) return;
+    const j=filasDoc.findIndex((f,j)=>!usados.has(j)&&fn(it,f));
+    if(j>=0){ usados.add(j); out[i]=j; }
+  });
+  buscar((it,f)=>clave(it.descripcion,it.talla,it.color)===clave(f['Descripción corta'],f['Talla'],f['Color de prenda']));
+  buscar((it,f)=>_normItemML(it.descripcion)===_normItemML(f['Descripción corta']));
+  buscar(()=>true);
+  return items.map((it,i)=>{
+    const f=filasDoc[out[i]]; const cant=+it.cantidad||1; const neto=+f['Neto del renglón MXN']||0;
+    return {...it, precio:+(neto/cant).toFixed(2)};
+  });
+}
 // Pura (sin Firebase): recibe los renglones del Excel y las ventas ML que ya existen.
-function planificarSyncML(filas, existentes){
+//  · Agrupa por "Folio de operación" (= paquete si lo hay). Un paquete es UNA venta con varias piezas.
+//  · Encuentra la venta por folio (limpiando letras/“#” de folios mal capturados).
+//  · Si el sistema tiene varias ventas del mismo paquete (una por folio de venta), a cada una le toca el neto de sus renglones.
+function planificarSyncML(filas, existentes, opts){
+  opts=opts||{};
   const grupos=new Map();
   filas.forEach(f=>{
     const venta=String(f['Folio de venta']||'').trim();
@@ -5068,18 +5093,39 @@ function planificarSyncML(filas, existentes){
     [venta,paq].filter(Boolean).forEach(x=>g.ids.add(x));
     g.filas.push(f);
   });
-  const porFolio=new Map();
-  existentes.forEach(e=>{ const k=String(e.folio||'').trim(); if(k) porFolio.set(k,e); });
-  const plan={nuevas:[],completar:[],distintas:[],iguales:0,total:grupos.size};
+  const idx=new Map();
+  const add=(k,e)=>{ if(!k) return; if(!idx.has(k)) idx.set(k,[]); const a=idx.get(k); if(!a.includes(e)) a.push(e); };
+  existentes.forEach(e=>{ const raw=String(e.folio||'').trim(); add(raw,e); const lim=_clave16(raw); if(lim&&lim!==raw) add(lim,e); });
+  const netoDe=fs=>+fs.reduce((s,f)=>s+(+f['Neto del renglón MXN']||0),0).toFixed(2);
+  const plan={nuevas:[],completar:[],distintas:[],precios:[],folios:[],iguales:0,total:grupos.size};
   grupos.forEach(g=>{
-    let ex=null;
-    for(const id of g.ids){ if(porFolio.has(id)){ ex=porFolio.get(id); break; } }
-    const neto=+g.filas.reduce((s,f)=>s+(+f['Neto del renglón MXN']||0),0).toFixed(2);
-    if(!ex){ plan.nuevas.push({...g,neto}); return; }
-    const tot=+ex.total||0;
-    if(!(tot>0)){ if(neto>0) plan.completar.push({g,ex,neto}); else plan.iguales++; }
-    else if(Math.abs(tot-neto)>=0.01) plan.distintas.push({g,ex,neto});
-    else plan.iguales++;
+    const docs=[];
+    g.ids.forEach(id=>(idx.get(id)||[]).forEach(e=>{ if(!docs.includes(e)) docs.push(e); }));
+    if(!docs.length){ if(!opts.soloExistentes) plan.nuevas.push({...g,neto:netoDe(g.filas)}); return; }
+    const asign=new Map(docs.map(d=>[d,[]]));
+    if(docs.length===1) asign.set(docs[0],g.filas.slice());
+    else {
+      const sobran=[];
+      g.filas.forEach(f=>{
+        const v=String(f['Folio de venta']||'').trim();
+        const d=docs.find(d=>{ const fo=String(d.folio||'').trim(); return fo===v||_clave16(fo)===v; });
+        if(d) asign.get(d).push(f); else sobran.push(f);
+      });
+      if(sobran.length){ const dueño=docs.find(d=>{ const fo=String(d.folio||'').trim(); return fo===g.op||_clave16(fo)===g.op; })||docs[0]; asign.get(dueño).push(...sobran); }
+    }
+    docs.forEach(ex=>{
+      const fd=asign.get(ex); if(!fd||!fd.length) return;
+      const neto=netoDe(fd);
+      const itemsNuevos=asignarPreciosItemsML(ex.items, fd);
+      const fo=String(ex.folio||'').trim();
+      const lim=_clave16(fo);
+      if(lim && lim!==fo && g.ids.has(lim)) plan.folios.push({ex,folioNuevo:lim});
+      const tot=+ex.total||0;
+      const preciosDistintos=!!itemsNuevos && itemsNuevos.some((it,i)=>Math.abs((+ex.items[i].precio||0)-it.precio)>=0.01);
+      if(!(tot>0)){ if(neto>0) plan.completar.push({g,ex,neto,itemsNuevos}); else plan.iguales++; }
+      else if(Math.abs(tot-neto)>=0.01) plan.distintas.push({g,ex,neto,itemsNuevos});
+      else { plan.iguales++; if(preciosDistintos) plan.precios.push({g,ex,neto,itemsNuevos}); }
+    });
   });
   return plan;
 }
@@ -5131,28 +5177,44 @@ window.sincronizarExcelAnualML=async function(file){
       return r.includes('Folio de operación')&&r.includes('Neto del renglón MXN');
     });
     if(!nombreHoja){ ocultarProgreso(); limpiar(); toast('⚠️ No encontré la hoja "Ventas" con las columnas de folio y neto'); return; }
-    const filas=XLSX.utils.sheet_to_json(wb.Sheets[nombreHoja],{defval:'',raw:true}).filter(f=>f['Folio de venta']||f['Folio de operación']);
+    const leer=n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:'',raw:true}).filter(f=>f['Folio de venta']||f['Folio de operación']);
+    const filas=leer(nombreHoja);
     if(!filas.length){ ocultarProgreso(); limpiar(); toast('⚠️ La hoja no trae renglones de ventas'); return; }
+    const filasLisas=wb.SheetNames.includes('Playeras Yazbek')?leer('Playeras Yazbek'):[];
 
     actualizarProgreso('⏳ Buscando tus ventas de Mercado Libre...', `${filas.length} renglones en el Excel`);
     const snap=await getDocs(query(collection(db,'pl_ventas'), where('canal','==','Mercado Libre')));
     const existentes=snap.docs.map(d=>({...d.data(), id:d.id}));
     const plan=planificarSyncML(filas, existentes);
+    // Playeras lisas Yazbek: solo se completan las que YA existen y NO están en la hoja Ventas (nunca se crean)
+    const idsVentas=new Set(); filas.forEach(f=>['Folio de venta','Folio de paquete','Folio de operación'].forEach(c=>{ const v=String(f[c]||'').trim(); if(v) idsVentas.add(v); }));
+    const planLisas=filasLisas.length?planificarSyncML(filasLisas, existentes, {soloExistentes:true}):{completar:[]};
+    const lisas=planLisas.completar.filter(x=>![...x.g.ids].some(i=>idsVentas.has(i)));
+    // Canceladas y devueltas: ventas del sistema cuyo folio está en esas pestañas y NO en "Ventas"/"Playeras Yazbek"
+    const idsCanDev=new Set();
+    ['Cancelados','Devueltos'].forEach(n=>{ if(wb.SheetNames.includes(n)) leer(n).forEach(f=>['Folio de venta','Folio de paquete','Folio de operación'].forEach(c=>{ const k=_clave16(f[c]); if(k) idsCanDev.add(k); })); });
+    ['Ventas','Playeras Yazbek'].forEach(n=>{ if(wb.SheetNames.includes(n)) leer(n).forEach(f=>['Folio de venta','Folio de paquete','Folio de operación'].forEach(c=>{ const k=_clave16(f[c]); if(k) idsVentas.add(k); })); });
+    const candBorrar=existentes.filter(e=>{ const k=_clave16(e.folio); return k && idsCanDev.has(k) && !idsVentas.has(k); });
+    const aBorrar=candBorrar.filter(e=>!(+e.total>0) && !(+e.anticipo>0));
+    const conDineroCanDev=candBorrar.length-aBorrar.length;
     ocultarProgreso();
 
     const money=n=>fmtMoney(n);
-    const sumaNuevas=plan.nuevas.reduce((s,x)=>s+x.neto,0);
-    const sumaComp=plan.completar.reduce((s,x)=>s+x.neto,0);
-    if(!plan.nuevas.length && !plan.completar.length && !plan.distintas.length){
+    const suma=l=>l.reduce((s,x)=>s+x.neto,0);
+    if(!plan.nuevas.length && !plan.completar.length && !plan.distintas.length && !plan.precios.length && !plan.folios.length && !lisas.length && !aBorrar.length){
       limpiar(); toast(`✅ Todo está al día: las ${plan.total} ventas del Excel ya están en el sistema con su total`); return;
     }
     const msg=`Resultado de comparar "${file.name}" (hoja ${nombreHoja}):\n\n`+
       `• Ventas en el Excel: ${plan.total}\n`+
       `• Ya están y con su total correcto: ${plan.iguales}\n`+
-      `• FALTAN en el sistema: ${plan.nuevas.length} (suman ${money(sumaNuevas)})\n`+
-      `• Están pero sin total ($0): ${plan.completar.length} (suman ${money(sumaComp)})\n`+
-      `• Están con un total distinto al del Excel: ${plan.distintas.length} (no se tocan sin preguntarte)\n\n`+
-      `¿Agregar las que faltan y completar los totales en $0?`;
+      `• FALTAN en el sistema: ${plan.nuevas.length} (suman ${money(suma(plan.nuevas))})\n`+
+      `• Están pero sin total ($0): ${plan.completar.length} (suman ${money(suma(plan.completar))})\n`+
+      `• Playeras lisas Yazbek sin total: ${lisas.length} (suman ${money(suma(lisas))})\n`+
+      `• Folio mal capturado (letra, "#", espacio) que se corrige: ${plan.folios.length}\n`+
+      `• Total correcto pero el precio de cada pieza no coincide con su renglón del Excel: ${plan.precios.length}\n`+
+      `• Están con un total distinto al del Excel: ${plan.distintas.length} (no se tocan sin preguntarte)\n`+
+      `• Canceladas o devueltas en $0 (se borran, te lo pregunto aparte): ${aBorrar.length}\n\n`+
+      `¿Aplicar todo lo anterior (menos las de total distinto y las que se borran)?`;
     if(!confirm(msg)){ limpiar(); return; }
     let corregirDistintas=false;
     if(plan.distintas.length){
@@ -5165,9 +5227,28 @@ window.sincronizarExcelAnualML=async function(file){
       corregirDistintas=confirm(`Hay ${plan.distintas.length} venta(s) que ya tienen un total DISTINTO al neto del Excel.\n\n¿Quieres corregirlas también con el neto del Excel?\n\nAceptar = corregirlas\nCancelar = dejarlas como están`);
     }
 
+    // Se junta todo lo que cambia por venta, para escribir cada documento una sola vez.
+    const cambios=new Map();
+    const poner=(ex,obj)=>cambios.set(ex.id,{...(cambios.get(ex.id)||{}),...obj});
+    const conTotal=(x)=>{
+      const o={ total:x.neto, anticipo:x.neto, saldo:0 };
+      const its=x.ex.items||[];
+      if(x.itemsNuevos) o.items=x.itemsNuevos;
+      else {
+        const cant=its.reduce((s,it)=>s+(+it.cantidad||1),0);
+        if(cant>0 && its.length && its.every(it=>!(+it.precio>0))) o.items=its.map(it=>({...it, precio:+(x.neto/cant).toFixed(2)}));
+      }
+      poner(x.ex,o);
+    };
+    plan.completar.forEach(conTotal);
+    lisas.forEach(conTotal);
+    if(corregirDistintas) plan.distintas.forEach(conTotal);
+    plan.precios.forEach(x=>poner(x.ex,{items:x.itemsNuevos}));
+    plan.folios.forEach(x=>poner(x.ex,{folio:x.folioNuevo}));
+
     mostrarProgreso('💾 Guardando...', '');
     let batch=writeBatch(db), enBatch=0, hechas=0;
-    const total=plan.nuevas.length+plan.completar.length+(corregirDistintas?plan.distintas.length:0);
+    const total=plan.nuevas.length+cambios.size;
     const commitSiHaceFalta=async(forzar)=>{
       if(enBatch>=450||(forzar&&enBatch>0)){ await batch.commit(); batch=writeBatch(db); enBatch=0; }
     };
@@ -5177,22 +5258,28 @@ window.sincronizarExcelAnualML=async function(file){
       if(hechas%20===0) actualizarProgreso('💾 Guardando...', `${hechas} de ${total}`);
       await commitSiHaceFalta();
     }
-    const actualizarTotal=async(x)=>{
-      const cambios={ total:x.neto, anticipo:x.neto, saldo:0, actualizado:new Date().toISOString() };
-      const cant=(x.ex.items||[]).reduce((s,it)=>s+(+it.cantidad||1),0);
-      if(cant>0 && (x.ex.items||[]).length && (x.ex.items||[]).every(it=>!(+it.precio>0))){
-        cambios.items=x.ex.items.map(it=>({...it, precio:+(x.neto/cant).toFixed(2)}));
-      }
-      batch.set(doc(db,'pl_ventas',x.ex.id), cambios, {merge:true}); enBatch++; hechas++;
+    for(const [id,obj] of cambios){
+      batch.set(doc(db,'pl_ventas',id), {...obj, actualizado:new Date().toISOString()}, {merge:true}); enBatch++; hechas++;
       if(hechas%20===0) actualizarProgreso('💾 Guardando...', `${hechas} de ${total}`);
       await commitSiHaceFalta();
-    };
-    for(const x of plan.completar) await actualizarTotal(x);
-    if(corregirDistintas) for(const x of plan.distintas) await actualizarTotal(x);
+    }
     await commitSiHaceFalta(true);
 
+    ocultarProgreso();
+    let borradas=0;
+    if(aBorrar.length && confirm(`🗑 Hay ${aBorrar.length} venta(s) de Mercado Libre que el Excel marca como CANCELADAS o DEVUELTAS y que están en $0 en el sistema.\n\n¿Las borro de Ventas? NO se puede deshacer.\n\n(No se tocan otras ${conDineroCanDev} que tienen dinero registrado, ni las que también salen en la pestaña Ventas.)`)){
+      mostrarProgreso('🗑 Borrando canceladas y devueltas...', `0 de ${aBorrar.length}`);
+      for(const e of aBorrar){
+        await deleteDoc(doc(db,'pl_ventas',e.id));
+        const espejo=pedidos.find(x=>x.id==='venta_'+e.id);
+        if(espejo) await deleteDoc(doc(db,'pl_pedidos','venta_'+e.id));
+        borradas++;
+        if(borradas%10===0) actualizarProgreso('🗑 Borrando canceladas y devueltas...', `${borradas} de ${aBorrar.length}`);
+      }
+      ocultarProgreso(); _ventasBusq=null;
+    }
     limpiar(); ocultarProgreso();
-    toast(`✅ ${plan.nuevas.length} venta(s) agregada(s) · ${plan.completar.length} total(es) completado(s)`+(corregirDistintas?` · ${plan.distintas.length} corregida(s)`:''));
+    toast(`✅ ${plan.nuevas.length} agregada(s) · ${plan.completar.length+lisas.length} total(es) completado(s) · ${plan.folios.length} folio(s) corregido(s) · ${plan.precios.length} con precio por pieza ajustado`+(corregirDistintas?` · ${plan.distintas.length} corregida(s)`:'')+(borradas?` · ${borradas} cancelada(s)/devuelta(s) borrada(s)`:''));
     await cargarVentas(true);
     _statsVentasKey=null;
     renderVentas();
