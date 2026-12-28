@@ -3021,6 +3021,8 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
         <input type="text" id="rn-buscar" placeholder="🔍 Buscar cliente, folio, ciudad..." oninput="renderRevisarNombres()" style="border:1.5px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;min-width:220px;">
         <span id="rn-contador" style="font-weight:700;"></span>
         <button class="btn btn-ghost btn-sm" onclick="exportarRevisarNombres()">⬇️ Exportar Excel</button>
+        <button class="btn btn-ghost btn-sm" onclick="document.getElementById('rn-input-importar').click()" title="Sube el Excel que exportaste ya corregido (columnas Cliente, Ciudad y Estado)">⬆️ Importar correcciones</button>
+        <input type="file" id="rn-input-importar" accept=".xlsx,.xls" style="display:none;" onchange="importarCorreccionesRN(this.files[0]); this.value='';">
       </div>
       <div class="table-wrap" style="max-height:52vh;overflow:auto;">
         <table>
@@ -5461,7 +5463,7 @@ function diagnosticarClienteCiudad(v){
   }
   return probs;
 }
-let _rnCache=[], _rnTotal=0;
+let _rnCache=[], _rnTotal=0, _rnLimite=500;
 function pintarResumenRN(){
   const cnt={}; _rnCache.forEach(x=>x.pr.forEach(k=>cnt[k]=(cnt[k]||0)+1));
   document.getElementById('rn-resumen').innerHTML=
@@ -5493,6 +5495,7 @@ window.abrirRevisarNombres=function(){
   openModal('modal-revisar-nombres');
 };
 window.revisarNombres=async function(modo){
+  _rnLimite=500;
   let desde=document.getElementById('rn-desde').value, hasta=document.getElementById('rn-hasta').value;
   if(modo==='anio'){ desde=new Date().getFullYear()+'-01-01'; hasta=hoy(); document.getElementById('rn-desde').value=desde; document.getElementById('rn-hasta').value=hasta; }
   if(!desde||!hasta){ toast('⚠️ Elige las fechas'); return; }
@@ -5516,6 +5519,7 @@ window.revisarNombres=async function(modo){
   ocultarProgreso();
   renderRevisarNombres();
 };
+window.rnMostrarMas=function(n){ _rnLimite = n ? _rnLimite+n : 999999; renderRevisarNombres(); };
 function _rnFiltradas(){
   const tipo=document.getElementById('rn-tipo').value, canal=document.getElementById('rn-canal').value;
   const t=normBusqueda(document.getElementById('rn-buscar').value||'').split(/\s+/).filter(Boolean);
@@ -5537,21 +5541,105 @@ function _renderRevisarNombresInt(){
   document.getElementById('rn-contador').textContent=`${lista.length} venta(s)`;
   document.getElementById('rn-empty').style.display=lista.length?'none':'block';
   const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
-  document.getElementById('tabla-revisar-nombres').innerHTML=lista.slice(0,500).map(({v,pr})=>`<tr>
+  document.getElementById('tabla-revisar-nombres').innerHTML=lista.slice(0,_rnLimite).map(({v,pr})=>`<tr>
     <td>${fmtFecha(v.fecha)}</td><td style="font-size:12px;">${esc(v.folio)||'—'}</td>
     <td>${esc(v.cliente)||'<span style="color:#b00;">(vacío)</span>'}</td>
     <td style="font-size:12px;">${esc(v.ciudad)||'<span style="color:#b00;">(vacía)</span>'}</td>
     <td>${esc(v.canal)||'—'}</td>
     <td style="font-size:11px;">${pr.map(k=>`<span style="display:inline-block;margin:1px 2px;padding:2px 7px;border-radius:10px;background:#fff1d6;border:1px solid #e8c77a;">${RN_ETIQ[k]}</span>`).join('')}</td>
     <td><button class="btn btn-ghost btn-sm" onclick="openVentaModal('edit','${v.id}')">✏️ Corregir</button></td>
-  </tr>`).join('')+(lista.length>500?`<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);font-size:12px;">Se muestran las primeras 500 — filtra o usa "Exportar Excel" para ver todas.</td></tr>`:'');
+  </tr>`).join('')+(lista.length>_rnLimite?`<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);font-size:12px;padding:12px;">Se muestran ${_rnLimite} de ${lista.length}. <button class="btn btn-ghost btn-sm" onclick="rnMostrarMas(500)">➕ Mostrar 500 más</button> <button class="btn btn-ghost btn-sm" onclick="rnMostrarMas(0)">Mostrar todas</button></td></tr>`:'');
 }
 window.exportarRevisarNombres=function(){
   const lista=_rnFiltradas();
   if(!lista.length){ toast('No hay nada que exportar'); return; }
-  const ws=XLSX.utils.aoa_to_sheet([['Fecha','Folio','Cliente','Ciudad','Canal','Problema','Producto'],...lista.map(({v,pr})=>[v.fecha,v.folio||'',v.cliente||'',v.ciudad||'',v.canal||'',pr.map(k=>RN_ETIQ[k]).join(' | '),v.producto||''])]);
-  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Revisar nombres');
+  const sep=c=>{ const t=String(c||'').trim(); const i=t.lastIndexOf(','); return i>=0?[t.slice(0,i).trim(),t.slice(i+1).trim()]:[t,'']; };
+  const ws=XLSX.utils.aoa_to_sheet([['ID (no cambiar)','Fecha','Folio','Canal','Problema','Cliente','Ciudad','Estado','Producto'],
+    ...lista.map(({v,pr})=>{ const [ci,es]=sep(v.ciudad); return [v.id,v.fecha,v.folio||'',v.canal||'',pr.map(k=>RN_ETIQ[k]).join(' | '),v.cliente||'',ci,es,v.producto||'']; })]);
+  ws['!cols']=[{wch:22},{wch:11},{wch:18},{wch:14},{wch:26},{wch:32},{wch:26},{wch:22},{wch:50}];
+  const info=XLSX.utils.aoa_to_sheet([['Cómo usar este archivo'],
+    ['1. Corrige solo las columnas Cliente, Ciudad y Estado. No cambies la columna ID (con ella se sabe a qué venta corresponde cada renglón).'],
+    ['2. Una celda vacía NO borra lo que ya tiene la venta: solo se cambia lo que escribas.'],
+    ['3. Guarda el archivo y en el reporte pulsa "Importar correcciones". Antes de guardar nada te muestra un resumen para confirmar.']]);
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Revisar nombres'); XLSX.utils.book_append_sheet(wb,info,'Instrucciones');
   XLSX.writeFile(wb,`revisar_nombres_${hoy()}.xlsx`);
+};
+// ── Importar el Excel corregido ──
+// Pura: compara las filas del Excel con lo que tiene cada venta y devuelve solo lo que cambia.
+function planCorreccionesRN(filas, actualDe){
+  const plan={cambios:[], sinId:0, noEncontradas:0, sinCambio:0, duplicadas:0};
+  const vistos=new Set();
+  const limpia=s=>String(s==null?'':s).replace(/\s+/g,' ').trim();
+  filas.forEach(f=>{
+    const id=limpia(f['ID (no cambiar)']||f['ID']);
+    if(!id){ plan.sinId++; return; }
+    if(vistos.has(id)){ plan.duplicadas++; return; }
+    vistos.add(id);
+    const v=actualDe(id);
+    if(!v){ plan.noEncontradas++; return; }
+    const cambio={};
+    const cli=limpia(f['Cliente']);
+    if(cli && cli!==limpia(v.cliente)) cambio.cliente=cli;
+    const ci=limpia(f['Ciudad']), es=limpia(f['Estado']);
+    if(ci||es){
+      // si solo cambió una de las dos, la otra se conserva de lo que ya tenía la venta
+      const t=limpia(v.ciudad); const i=t.lastIndexOf(',');
+      const ciAct=i>=0?t.slice(0,i).trim():t, esAct=i>=0?t.slice(i+1).trim():'';
+      const nueva=[ci||ciAct, es||esAct].filter(Boolean).join(', ');
+      if(nueva!==t) cambio.ciudad=nueva;
+    }
+    if(Object.keys(cambio).length) plan.cambios.push({id, antes:{cliente:v.cliente||'',ciudad:v.ciudad||''}, cambio});
+    else plan.sinCambio++;
+  });
+  return plan;
+}
+window.importarCorreccionesRN=async function(file){
+  if(!file) return;
+  if(typeof XLSX==='undefined'){ toast('⏳ Todavía está cargando la librería de Excel, intenta de nuevo'); return; }
+  try{
+    const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+    const hoja=wb.Sheets['Revisar nombres']||wb.Sheets[wb.SheetNames[0]];
+    const filas=XLSX.utils.sheet_to_json(hoja,{defval:'',raw:false});
+    if(!filas.length || !('ID (no cambiar)' in filas[0] || 'ID' in filas[0])){ toast('⚠️ Este archivo no trae la columna "ID (no cambiar)". Usa el Excel que exporta este mismo reporte.'); return; }
+    // Lo que ya está en el reporte se usa tal cual; el resto se pide a Firebase una por una
+    const mapa=new Map(_rnCache.map(x=>[x.v.id,x.v]));
+    const faltan=[...new Set(filas.map(f=>String(f['ID (no cambiar)']||f['ID']||'').trim()).filter(id=>id&&!mapa.has(id)))];
+    if(faltan.length){
+      mostrarProgreso('⏳ Leyendo ventas...', `0 de ${faltan.length}`);
+      let n=0;
+      for(const id of faltan){
+        try{ const s=await getDoc(doc(db,'pl_ventas',id)); if(s.exists()) mapa.set(id,{...s.data(),id:s.id}); }catch(e){ console.error(e); }
+        if(++n%25===0) actualizarProgreso('⏳ Leyendo ventas...', `${n} de ${faltan.length}`);
+      }
+      ocultarProgreso();
+    }
+    const plan=planCorreccionesRN(filas, id=>mapa.get(id));
+    if(!plan.cambios.length){ toast(`Nada que cambiar (${plan.sinCambio} renglón(es) sin cambios${plan.noEncontradas?`, ${plan.noEncontradas} ventas no encontradas`:''})`); return; }
+    const nNom=plan.cambios.filter(c=>c.cambio.cliente!==undefined).length, nCiu=plan.cambios.filter(c=>c.cambio.ciudad!==undefined).length;
+    const ej=plan.cambios.slice(0,5).map(c=>`• ${c.antes.cliente||'(vacío)'} → ${c.cambio.cliente!==undefined?c.cambio.cliente:'(igual)'}  |  ${c.antes.ciudad||'(vacía)'} → ${c.cambio.ciudad!==undefined?c.cambio.ciudad:'(igual)'}`).join('\n');
+    const msg=`Se van a corregir ${plan.cambios.length} venta(s):\n• ${nNom} nombre(s)\n• ${nCiu} ciudad(es)\n\nEjemplos:\n${ej}\n\nSin cambio: ${plan.sinCambio}${plan.noEncontradas?`\nNo encontradas: ${plan.noEncontradas}`:''}${plan.sinId?`\nRenglones sin ID: ${plan.sinId}`:''}${plan.duplicadas?`\nID repetidos (se usó el primero): ${plan.duplicadas}`:''}\n\nLas celdas vacías no borran nada.\n¿Aplicar?`;
+    if(!confirm(msg)) return;
+    mostrarProgreso('💾 Guardando correcciones...', `0 de ${plan.cambios.length}`);
+    let batch=writeBatch(db), enBatch=0, hechas=0;
+    for(const c of plan.cambios){
+      batch.update(doc(db,'pl_ventas',c.id), {...c.cambio, actualizado:new Date().toISOString()}); enBatch++; hechas++;
+      if(enBatch>=400){ await batch.commit(); batch=writeBatch(db); enBatch=0; actualizarProgreso('💾 Guardando correcciones...', `${hechas} de ${plan.cambios.length}`); }
+    }
+    if(enBatch) await batch.commit();
+    ocultarProgreso(); _ventasBusq=null;
+    // Actualiza lo que se ve: ventas en memoria y el propio reporte (sin volver a generarlo)
+    plan.cambios.forEach(c=>{
+      const nuevo={...mapa.get(c.id), ...c.cambio};
+      const iv=ventas.findIndex(v=>v.id===c.id); if(iv>=0) ventas[iv]={...ventas[iv], ...c.cambio};
+      if(_ventasExtra.has(c.id)) _ventasExtra.set(c.id,nuevo);
+      const i=_rnCache.findIndex(x=>x.v.id===c.id);
+      if(i>=0){ const pr=diagnosticarClienteCiudad(nuevo); if(pr.length) _rnCache[i]={v:nuevo,pr}; else _rnCache.splice(i,1); }
+    });
+    pintarResumenRN(); renderRevisarNombres(); renderVentas();
+    toast(`✅ ${plan.cambios.length} venta(s) corregida(s) · ${nNom} nombre(s) · ${nCiu} ciudad(es)`);
+  }catch(err){
+    console.error(err); ocultarProgreso(); toast('⚠️ No se pudo importar: '+err.message);
+  }
 };
 
 const PROCESOS_SIN_TINTA=['Bordado','Serigrafía','Vinil','DTF'];
