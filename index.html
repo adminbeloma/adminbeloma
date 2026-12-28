@@ -4793,6 +4793,7 @@ window.guardarVenta=async function(){
   if(idxVentaGuardada>=0) ventas[idxVentaGuardada]=data; else ventas.unshift(data);
   renderVentas();
   renderDashboard();
+  actualizarFilaRevisarNombres(data);   // si el reporte "Revisar nombres" está abierto detrás
   // Si el modal de "Tinta pendiente" está abierto detrás (se llegó aquí
   // desde el botón "✏️ Capturar tinta"), se refresca esa lista sin cerrarla
   // — la venta que se acaba de guardar sale sola si ya no le falta la tinta.
@@ -5443,7 +5444,25 @@ function diagnosticarClienteCiudad(v){
   }
   return probs;
 }
-let _rnCache=[];
+let _rnCache=[], _rnTotal=0;
+function pintarResumenRN(){
+  const cnt={}; _rnCache.forEach(x=>x.pr.forEach(k=>cnt[k]=(cnt[k]||0)+1));
+  document.getElementById('rn-resumen').innerHTML=
+    `<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:var(--cream,#f3efe6);">Revisadas: <strong>${_rnTotal}</strong></span>`+
+    `<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:#fde8e8;">Con algún problema: <strong>${_rnCache.length}</strong></span>`+
+    Object.keys(RN_ETIQ).map(k=>`<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:#f3efe6;cursor:pointer;" onclick="document.getElementById('rn-tipo').value='${k}';renderRevisarNombres()">${RN_ETIQ[k]}: <strong>${cnt[k]||0}</strong></span>`).join('');
+}
+// Se llama al guardar una venta: si el reporte está abierto detrás, actualiza solo esa fila (sin volver a generarlo)
+function actualizarFilaRevisarNombres(data){
+  const m=document.getElementById('modal-revisar-nombres');
+  if(!m||!m.classList.contains('open')||!data) return;
+  const i=_rnCache.findIndex(x=>x.v.id===data.id);
+  if(i<0) return;
+  const pr=diagnosticarClienteCiudad(data);
+  if(pr.length) _rnCache[i]={v:data,pr}; else _rnCache.splice(i,1);
+  pintarResumenRN();
+  renderRevisarNombres();
+}
 window.abrirRevisarNombres=function(){
   const hoyISO=hoy();
   const d=new Date(); d.setDate(d.getDate()-30);
@@ -5471,11 +5490,8 @@ window.revisarNombres=async function(modo){
     _rnCache.sort((a,b)=>String(b.v.fecha).localeCompare(String(a.v.fecha)));
     const canales=[...new Set(_rnCache.map(x=>x.v.canal||'—'))].sort();
     document.getElementById('rn-canal').innerHTML='<option value="">Todos los canales</option>'+canales.map(c=>`<option value="${c}">${c}</option>`).join('');
-    const cnt={}; _rnCache.forEach(x=>x.pr.forEach(k=>cnt[k]=(cnt[k]||0)+1));
-    document.getElementById('rn-resumen').innerHTML=
-      `<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:var(--cream,#f3efe6);">Revisadas: <strong>${todas.length}</strong></span>`+
-      `<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:#fde8e8;">Con algún problema: <strong>${_rnCache.length}</strong></span>`+
-      Object.keys(RN_ETIQ).map(k=>`<span style="font-size:12px;padding:4px 10px;border-radius:12px;background:#f3efe6;cursor:pointer;" onclick="document.getElementById('rn-tipo').value='${k}';renderRevisarNombres()">${RN_ETIQ[k]}: <strong>${cnt[k]||0}</strong></span>`).join('');
+    _rnTotal=todas.length;
+    pintarResumenRN();
     document.getElementById('rn-tipo').value=''; document.getElementById('rn-canal').value=''; document.getElementById('rn-buscar').value='';
   }catch(err){ console.error(err); ocultarProgreso(); toast('⚠️ Error al revisar: '+err.message); return; }
   ocultarProgreso();
@@ -5493,6 +5509,11 @@ function _rnFiltradas(){
   });
 }
 window.renderRevisarNombres=function(){
+  const _w=document.querySelector('#modal-revisar-nombres .table-wrap'); const _t=_w?_w.scrollTop:0;
+  _renderRevisarNombresInt();
+  const _w2=document.querySelector('#modal-revisar-nombres .table-wrap'); if(_w2) _w2.scrollTop=_t;
+};
+function _renderRevisarNombresInt(){
   const lista=_rnFiltradas();
   document.getElementById('rn-contador').textContent=`${lista.length} venta(s)`;
   document.getElementById('rn-empty').style.display=lista.length?'none':'block';
@@ -5503,9 +5524,9 @@ window.renderRevisarNombres=function(){
     <td style="font-size:12px;">${esc(v.ciudad)||'<span style="color:#b00;">(vacía)</span>'}</td>
     <td>${esc(v.canal)||'—'}</td>
     <td style="font-size:11px;">${pr.map(k=>`<span style="display:inline-block;margin:1px 2px;padding:2px 7px;border-radius:10px;background:#fff1d6;border:1px solid #e8c77a;">${RN_ETIQ[k]}</span>`).join('')}</td>
-    <td><button class="btn btn-ghost btn-sm" onclick="closeModal('modal-revisar-nombres');openVentaModal('edit','${v.id}')">✏️ Corregir</button></td>
+    <td><button class="btn btn-ghost btn-sm" onclick="openVentaModal('edit','${v.id}')">✏️ Corregir</button></td>
   </tr>`).join('')+(lista.length>500?`<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);font-size:12px;">Se muestran las primeras 500 — filtra o usa "Exportar Excel" para ver todas.</td></tr>`:'');
-};
+}
 window.exportarRevisarNombres=function(){
   const lista=_rnFiltradas();
   if(!lista.length){ toast('No hay nada que exportar'); return; }
