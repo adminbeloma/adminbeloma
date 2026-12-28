@@ -5195,8 +5195,16 @@ window.sincronizarExcelAnualML=async function(file){
     ['Cancelados','Devueltos'].forEach(n=>{ if(wb.SheetNames.includes(n)) leer(n).forEach(f=>['Folio de venta','Folio de paquete','Folio de operación'].forEach(c=>{ const k=_clave16(f[c]); if(k) idsCanDev.add(k); })); });
     ['Ventas','Playeras Yazbek'].forEach(n=>{ if(wb.SheetNames.includes(n)) leer(n).forEach(f=>['Folio de venta','Folio de paquete','Folio de operación'].forEach(c=>{ const k=_clave16(f[c]); if(k) idsVentas.add(k); })); });
     const candBorrar=existentes.filter(e=>{ const k=_clave16(e.folio); return k && idsCanDev.has(k) && !idsVentas.has(k); });
-    const aBorrar=candBorrar.filter(e=>!(+e.total>0) && !(+e.anticipo>0));
-    const conDineroCanDev=candBorrar.length-aBorrar.length;
+    const aBorrarCD=candBorrar.filter(e=>!(+e.total>0) && !(+e.anticipo>0));
+    const conDineroCanDev=candBorrar.length-aBorrarCD.length;
+    // Playeras lisas Yazbek (solo pestaña "Playeras Yazbek"): no son ventas estampadas
+    const idsLisasHoja=new Set();
+    if(wb.SheetNames.includes('Playeras Yazbek')) leer('Playeras Yazbek').forEach(f=>['Folio de venta','Folio de paquete','Folio de operación'].forEach(c=>{ const k=_clave16(f[c]); if(k) idsLisasHoja.add(k); }));
+    const idsVentasHoja=new Set(); leer(nombreHoja).forEach(f=>['Folio de venta','Folio de paquete','Folio de operación'].forEach(c=>{ const k=_clave16(f[c]); if(k) idsVentasHoja.add(k); }));
+    const candLisas=existentes.filter(e=>{ const k=_clave16(e.folio); return k && idsLisasHoja.has(k) && !idsVentasHoja.has(k) && !idsCanDev.has(k); });
+    const aBorrarLisas=candLisas.filter(e=>!(+e.total>0) && !(+e.anticipo>0));
+    const conDineroLisas=candLisas.length-aBorrarLisas.length;
+    const aBorrar=[...aBorrarCD,...aBorrarLisas];
     ocultarProgreso();
 
     const money=n=>fmtMoney(n);
@@ -5213,7 +5221,8 @@ window.sincronizarExcelAnualML=async function(file){
       `• Folio mal capturado (letra, "#", espacio) que se corrige: ${plan.folios.length}\n`+
       `• Total correcto pero el precio de cada pieza no coincide con su renglón del Excel: ${plan.precios.length}\n`+
       `• Están con un total distinto al del Excel: ${plan.distintas.length} (no se tocan sin preguntarte)\n`+
-      `• Canceladas o devueltas en $0 (se borran, te lo pregunto aparte): ${aBorrar.length}\n\n`+
+      `• Canceladas o devueltas en $0 (se borran, te lo pregunto aparte): ${aBorrarCD.length}\n`+
+      `• Playeras lisas Yazbek en $0 (se borran, te lo pregunto aparte): ${aBorrarLisas.length}\n\n`+
       `¿Aplicar todo lo anterior (menos las de total distinto y las que se borran)?`;
     if(!confirm(msg)){ limpiar(); return; }
     let corregirDistintas=false;
@@ -5226,6 +5235,12 @@ window.sincronizarExcelAnualML=async function(file){
       }
       corregirDistintas=confirm(`Hay ${plan.distintas.length} venta(s) que ya tienen un total DISTINTO al neto del Excel.\n\n¿Quieres corregirlas también con el neto del Excel?\n\nAceptar = corregirlas\nCancelar = dejarlas como están`);
     }
+
+    let borrarCD=false, borrarLis=false;
+    if(aBorrarCD.length) borrarCD=confirm(`🗑 ${aBorrarCD.length} venta(s) de Mercado Libre que el Excel marca como CANCELADAS o DEVUELTAS y están en $0.\n\n¿Las borro de Ventas? NO se puede deshacer.\n\n(No se tocan otras ${conDineroCanDev} que tienen dinero registrado, ni las que también salen en la pestaña Ventas.)`);
+    if(aBorrarLisas.length) borrarLis=confirm(`🗑 ${aBorrarLisas.length} venta(s) de playeras lisas Yazbek (sin diseño) que están en $0.\n\n¿Las borro de Ventas? NO se puede deshacer.\n\n(No se tocan otras ${conDineroLisas} que ya tienen dinero registrado.)`);
+    const idsPorBorrar=new Set([...(borrarCD?aBorrarCD:[]),...(borrarLis?aBorrarLisas:[])].map(e=>e.id));
+    for(let i=lisas.length-1;i>=0;i--) if(idsPorBorrar.has(lisas[i].ex.id)) lisas.splice(i,1);
 
     // Se junta todo lo que cambia por venta, para escribir cada documento una sola vez.
     const cambios=new Map();
@@ -5267,19 +5282,20 @@ window.sincronizarExcelAnualML=async function(file){
 
     ocultarProgreso();
     let borradas=0;
-    if(aBorrar.length && confirm(`🗑 Hay ${aBorrar.length} venta(s) de Mercado Libre que el Excel marca como CANCELADAS o DEVUELTAS y que están en $0 en el sistema.\n\n¿Las borro de Ventas? NO se puede deshacer.\n\n(No se tocan otras ${conDineroCanDev} que tienen dinero registrado, ni las que también salen en la pestaña Ventas.)`)){
-      mostrarProgreso('🗑 Borrando canceladas y devueltas...', `0 de ${aBorrar.length}`);
-      for(const e of aBorrar){
+    const listaBorrar=aBorrar.filter(e=>idsPorBorrar.has(e.id));
+    if(listaBorrar.length){
+      mostrarProgreso('🗑 Borrando ventas...', `0 de ${listaBorrar.length}`);
+      for(const e of listaBorrar){
         await deleteDoc(doc(db,'pl_ventas',e.id));
         const espejo=pedidos.find(x=>x.id==='venta_'+e.id);
         if(espejo) await deleteDoc(doc(db,'pl_pedidos','venta_'+e.id));
         borradas++;
-        if(borradas%10===0) actualizarProgreso('🗑 Borrando canceladas y devueltas...', `${borradas} de ${aBorrar.length}`);
+        if(borradas%10===0) actualizarProgreso('🗑 Borrando ventas...', `${borradas} de ${listaBorrar.length}`);
       }
       ocultarProgreso(); _ventasBusq=null;
     }
     limpiar(); ocultarProgreso();
-    toast(`✅ ${plan.nuevas.length} agregada(s) · ${plan.completar.length+lisas.length} total(es) completado(s) · ${plan.folios.length} folio(s) corregido(s) · ${plan.precios.length} con precio por pieza ajustado`+(corregirDistintas?` · ${plan.distintas.length} corregida(s)`:'')+(borradas?` · ${borradas} cancelada(s)/devuelta(s) borrada(s)`:''));
+    toast(`✅ ${plan.nuevas.length} agregada(s) · ${plan.completar.length+lisas.length} total(es) completado(s) · ${plan.folios.length} folio(s) corregido(s) · ${plan.precios.length} con precio por pieza ajustado`+(corregirDistintas?` · ${plan.distintas.length} corregida(s)`:'')+(borradas?` · ${borradas} venta(s) borrada(s)`:''));
     await cargarVentas(true);
     _statsVentasKey=null;
     renderVentas();
