@@ -3248,6 +3248,8 @@ function generoDeML(g, titulo){
   return "";   // sin dato: queda vacío y en rojo para elegirlo a mano
 }
 // Playera lisa (Yazbek sin "Diseño"): no se captura aquí, se maneja aparte.
+// Se trae toda la ropa (playeras, pañaleros, sudaderas, manga larga…). Solo se dejan fuera las figuras de acción (es otro negocio).
+function esPrendaML(titulo){ const t=String(titulo||""); if(/playera|pa[ñn]alero|pa[ñn]alera|sudadera|hoodie|manga\s*larga|camiseta|su[eé]ter|chamarra|body\b|batita/i.test(t)) return true; return !/\bfigura|figuras|mcfarlane|mc\s*farlane|bandai|storm\s*collectibles|\bneca\b|mu[ñn]eco|coleccionable|action\s*figure|estatua|bobble/i.test(t); }
 function esLisaML(titulo){ const t = String(titulo||""); return /(yazbek|jazbek|jazzbek|yasbek)/i.test(t) && !/dise[ñn]o/i.test(t); }
 // "Playera Chespirito Diseño 335 Series…" → "Chespirito 335"
 function descripcionDeTituloML(titulo){
@@ -3278,10 +3280,10 @@ function colorDeML(c){
 // Convierte las órdenes ya normalizadas por el Worker en renglones de captura.
 // orden = {folio, estado, comprador:{nombre,ciudad,estado}, items:[{titulo,cantidad,talla,color,genero,foto}]}
 function renglonesDeOrdenesML(ordenes, foliosExistentes){
-  const r = {filas:[], lisas:0, canceladas:0, yaCapturados:0, piezasNuevasEnExistente:[], sinGenero:0, sinDescripcion:0};
+  const r = {filas:[], noPrenda:0, noPrendaTitulos:[], lisas:0, canceladas:0, yaCapturados:0, piezasNuevasEnExistente:[], sinGenero:0, sinDescripcion:0};
   (ordenes||[]).forEach(o=>{
     if(/cancel/i.test(String(o.estado||""))){ r.canceladas++; return; }
-    const items = (o.items||[]).filter(it=>{ if(esLisaML(it.titulo)){ r.lisas += (+it.cantidad||1); return false; } return true; });
+    const items = (o.items||[]).filter(it=>{ if(!esPrendaML(it.titulo)){ r.noPrenda += (+it.cantidad||1); const tt=String(it.titulo||"").slice(0,45); if(tt && !r.noPrendaTitulos.includes(tt) && r.noPrendaTitulos.length<3) r.noPrendaTitulos.push(tt); return false; } if(esLisaML(it.titulo)){ r.lisas += (+it.cantidad||1); return false; } return true; });
     if(!items.length) return;
     const piezas = items.reduce((s,it)=>s+(+it.cantidad||1),0);
     const folio = String(o.folio||"").trim();
@@ -3362,6 +3364,7 @@ async function llenarRenglonesDesdeML(r){
 function resumenMLTexto(r, nOrdenes){
   const partes = [`🛒 ${r.filas.length} renglón(es) traído(s) de Mercado Libre`];
   const omit = [];
+  if(r.noPrenda) omit.push(`${r.noPrenda} pieza(s) de figuras (no son ropa)${r.noPrendaTitulos&&r.noPrendaTitulos.length?": "+r.noPrendaTitulos.join(" / "):""}`);
   if(r.lisas) omit.push(`${r.lisas} playera(s) lisa(s) (Yazbek)`);
   if(r.canceladas) omit.push(`${r.canceladas} pedido(s) cancelado(s)`);
   if(r.yaCapturados) omit.push(`${r.yaCapturados} folio(s) ya capturado(s)`);
@@ -3430,7 +3433,12 @@ window.traerPedidosML = async function(){
     // Un mismo folio puede venir repartido en dos días/lotes: se junta
     const porFolio = new Map();
     todas.forEach(o=>{ const k = String(o.folio); if(!porFolio.has(k)) porFolio.set(k, {...o, items:[...(o.items||[])]}); else { const g = porFolio.get(k); const vistos = new Set(g.items.map(i=>i.orderId+"|"+i.titulo+"|"+i.talla)); (o.items||[]).forEach(i=>{ if(!vistos.has(i.orderId+"|"+i.titulo+"|"+i.talla)) g.items.push(i); }); } });
-    await cargarOrdenesML([...porFolio.values()]);
+    // La venta más vieja arriba (por hora de venta si el servidor la manda; si no, por fecha)
+    const ordenadas = [...porFolio.values()].map((o,i)=>({o,i})).sort((a,b)=>{
+      const ka = String(a.o.fechaHora||a.o.fecha||""), kb = String(b.o.fechaHora||b.o.fecha||"");
+      return ka<kb ? -1 : ka>kb ? 1 : a.i-b.i;
+    }).map(x=>x.o);
+    await cargarOrdenesML(ordenadas);
   }catch(e){ mostrarMsg("No se pudieron traer los pedidos: "+e.message, "error"); }
 };
 window.ponerCaballeroAVacios = function(){
