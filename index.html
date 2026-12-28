@@ -3017,7 +3017,7 @@ tbody td{padding:11px 14px;font-size:13.5px;vertical-align:middle;}
           <option value="ciudadIncompleta">Ciudad incompleta (sin estado)</option>
           <option value="ciudadRara">Ciudad que no parece real</option>
         </select>
-        <select id="rn-canal" onchange="renderRevisarNombres()" style="border:1.5px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;"><option value="">Todos los canales</option></select>
+        <select id="rn-canal" onchange="renderRevisarNombres()" style="border:1.5px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;"><option value="">Todos los canales</option><option value="Mercado Libre">Mercado Libre</option><option value="Local">Local</option><option value="Foráneo">Foráneo</option><option value="Amazon">Amazon</option><option value="Shopify">Shopify</option></select>
         <input type="text" id="rn-buscar" placeholder="🔍 Buscar cliente, folio, ciudad..." oninput="renderRevisarNombres()" style="border:1.5px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;min-width:220px;">
         <span id="rn-contador" style="font-weight:700;"></span>
         <button class="btn btn-ghost btn-sm" onclick="exportarRevisarNombres()">⬇️ Exportar Excel</button>
@@ -5497,11 +5497,13 @@ window.revisarNombres=async function(modo){
     _rnCache=[];
     todas.forEach(v=>{ const pr=diagnosticarClienteCiudad(v); if(pr.length) _rnCache.push({v,pr}); });
     _rnCache.sort((a,b)=>String(b.v.fecha).localeCompare(String(a.v.fecha)));
-    const canales=[...new Set(_rnCache.map(x=>x.v.canal||'—'))].sort();
-    document.getElementById('rn-canal').innerHTML='<option value="">Todos los canales</option>'+canales.map(c=>`<option value="${c}">${c}</option>`).join('');
+    const selCanal=document.getElementById('rn-canal'); const canalPrevio=selCanal.value;
+    const canales=[...new Set(['Mercado Libre','Local','Foráneo','Amazon','Shopify',..._rnCache.map(x=>x.v.canal||'—')])];
+    selCanal.innerHTML='<option value="">Todos los canales</option>'+canales.map(c=>`<option value="${c}">${c}</option>`).join('');
+    selCanal.value=canalPrevio;   // conserva el canal que ya habías elegido antes de revisar
     _rnTotal=todas.length;
     pintarResumenRN();
-    document.getElementById('rn-tipo').value=''; document.getElementById('rn-canal').value=''; document.getElementById('rn-buscar').value='';
+    document.getElementById('rn-tipo').value=''; document.getElementById('rn-buscar').value='';
   }catch(err){ console.error(err); ocultarProgreso(); toast('⚠️ Error al revisar: '+err.message); return; }
   ocultarProgreso();
   renderRevisarNombres();
