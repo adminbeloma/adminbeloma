@@ -3813,6 +3813,7 @@ window.openVentaModal=async function(tipo, ventaId){
   document.getElementById('v-tinta-color').value='0';
   document.getElementById('v-costo-tinta-info').style.display='none';
   document.getElementById('v-ciudad').value='';
+  { const mc=document.getElementById('v-ml-ciudad'), me=document.getElementById('v-ml-estado'); if(mc) mc.value=''; if(me) me.value=''; }
   document.getElementById('v-guia').value='';
   document.getElementById('v-costo-guia').value='0';
   document.getElementById('v-domicilio-envio').value='';
@@ -3864,6 +3865,11 @@ window.openVentaModal=async function(tipo, ventaId){
       window._ventaFacturas=Array.isArray(v.facturas)?v.facturas.map(f=>({...f})):[];
       document.getElementById('v-factura-num').value=v.facturaNumero||'';
       document.getElementById('v-ciudad').value=v.ciudad||'';
+      // Mercado Libre: la ciudad se guarda como "Ciudad, Estado"; se reparte en sus dos casillas
+      { const txt=String(v.ciudad||'').trim(); const i=txt.lastIndexOf(',');
+        const mc=document.getElementById('v-ml-ciudad'), me=document.getElementById('v-ml-estado');
+        if(mc) mc.value = i>=0 ? txt.slice(0,i).trim() : txt;
+        if(me) me.value = i>=0 ? txt.slice(i+1).trim() : ''; }
       document.getElementById('v-paqueteria').value=v.paqueteria||'';
       document.getElementById('v-costo-guia').value=v.costoGuia||0;
       document.getElementById('v-guia').value=v.guia||'';
@@ -4721,7 +4727,9 @@ window.guardarVenta=async function(){
     genero:'',talla:'',color:'',
     tipoProceso:window._ventaItems.map(it=>it.proceso).filter((v,i,a)=>a.indexOf(v)===i).join(', '),
     sinTinta,
-    ciudad:tieneEnvio?document.getElementById('v-ciudad').value:'',
+    ciudad:canal2==='Mercado Libre'
+      ? [(document.getElementById('v-ml-ciudad')||{}).value, (document.getElementById('v-ml-estado')||{}).value].map(s=>String(s||'').trim()).filter(Boolean).join(', ')
+      : (tieneEnvio?document.getElementById('v-ciudad').value:''),
     paqueteria:tieneEnvio?document.getElementById('v-paqueteria').value:'',
     guia:tieneEnvio?document.getElementById('v-guia').value:'',costoGuia,
     domicilioEnvio:tieneEnvio?document.getElementById('v-domicilio-envio').value:'',
