@@ -5589,7 +5589,8 @@ window.exportarRevisarNombres=function(){
 // ── Importar el Excel corregido ──
 // Pura: compara las filas del Excel con lo que tiene cada venta y devuelve solo lo que cambia.
 function planCorreccionesRN(filas, actualDe){
-  const plan={cambios:[], sinId:0, noEncontradas:0, sinCambio:0, duplicadas:0};
+  const plan={cambios:[], sinId:0, noEncontradas:0, sinCambio:0, duplicadas:0, cambioDespues:0};
+  const norm=s=>String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
   const vistos=new Set();
   const limpia=s=>String(s==null?'':s).replace(/\s+/g,' ').trim();
   filas.forEach(f=>{
@@ -5599,6 +5600,9 @@ function planCorreccionesRN(filas, actualDe){
     vistos.add(id);
     const v=actualDe(id);
     if(!v){ plan.noEncontradas++; return; }
+    // Seguro: si el Excel trae "Cliente (antes)" y la venta ya tiene otro nombre (alguien la corrigió después), no se toca
+    const antes=limpia(f['Cliente (antes)']);
+    if(antes && norm(antes)!==norm(v.cliente)){ plan.cambioDespues++; return; }
     const cambio={};
     const cli=limpia(f['Cliente']);
     if(cli && cli!==limpia(v.cliente)) cambio.cliente=cli;
@@ -5623,8 +5627,27 @@ window.importarCorreccionesRN=async function(file){
     const hoja=wb.Sheets['Revisar nombres']||wb.Sheets[wb.SheetNames[0]];
     const filas=XLSX.utils.sheet_to_json(hoja,{defval:'',raw:false});
     if(!filas.length || !('ID (no cambiar)' in filas[0] || 'ID' in filas[0])){ toast('⚠️ Este archivo no trae la columna "ID (no cambiar)". Usa el Excel que exporta este mismo reporte.'); return; }
-    // Lo que ya está en el reporte se usa tal cual; el resto se pide a Firebase una por una
+    // Renglones sin ID pero con Folio (16 dígitos): se buscan las ventas por folio en Firebase
     const mapa=new Map(_rnCache.map(x=>[x.v.id,x.v]));
+    const sinID=filas.filter(f=>!String(f['ID (no cambiar)']||f['ID']||'').trim() && /\d{16}/.test(String(f['Folio']||'')));
+    if(sinID.length){
+      const folios=[...new Set(sinID.map(f=>String(f['Folio']).match(/\d{16}/)[0]))];
+      const porFolio=new Map();
+      mostrarProgreso('⏳ Buscando ventas por folio...', `0 de ${folios.length}`);
+      for(let i=0;i<folios.length;i+=30){
+        const trozo=folios.slice(i,i+30);
+        const s=await getDocs(query(collection(db,'pl_ventas'), where('folio','in',trozo)));
+        s.docs.forEach(d=>{ const v={...d.data(),id:d.id}; mapa.set(v.id,v); const k=String(v.folio||'').match(/\d{16}/); if(k){ if(!porFolio.has(k[0])) porFolio.set(k[0],[]); porFolio.get(k[0]).push(v.id); } });
+        actualizarProgreso('⏳ Buscando ventas por folio...', `${Math.min(i+30,folios.length)} de ${folios.length}`);
+      }
+      ocultarProgreso();
+      sinID.forEach(f=>{
+        const ids=porFolio.get(String(f['Folio']).match(/\d{16}/)[0])||[];
+        if(!ids.length) return;
+        f['ID (no cambiar)']=ids[0];
+        for(const extra of ids.slice(1)) filas.push({...f,'ID (no cambiar)':extra});   // paquetes partidos: mismo folio en varias ventas
+      });
+    }
     const faltan=[...new Set(filas.map(f=>String(f['ID (no cambiar)']||f['ID']||'').trim()).filter(id=>id&&!mapa.has(id)))];
     if(faltan.length){
       mostrarProgreso('⏳ Leyendo ventas...', `0 de ${faltan.length}`);
@@ -5639,7 +5662,7 @@ window.importarCorreccionesRN=async function(file){
     if(!plan.cambios.length){ toast(`Nada que cambiar (${plan.sinCambio} renglón(es) sin cambios${plan.noEncontradas?`, ${plan.noEncontradas} ventas no encontradas`:''})`); return; }
     const nNom=plan.cambios.filter(c=>c.cambio.cliente!==undefined).length, nCiu=plan.cambios.filter(c=>c.cambio.ciudad!==undefined).length;
     const ej=plan.cambios.slice(0,5).map(c=>`• ${c.antes.cliente||'(vacío)'} → ${c.cambio.cliente!==undefined?c.cambio.cliente:'(igual)'}  |  ${c.antes.ciudad||'(vacía)'} → ${c.cambio.ciudad!==undefined?c.cambio.ciudad:'(igual)'}`).join('\n');
-    const msg=`Se van a corregir ${plan.cambios.length} venta(s):\n• ${nNom} nombre(s)\n• ${nCiu} ciudad(es)\n\nEjemplos:\n${ej}\n\nSin cambio: ${plan.sinCambio}${plan.noEncontradas?`\nNo encontradas: ${plan.noEncontradas}`:''}${plan.sinId?`\nRenglones sin ID: ${plan.sinId}`:''}${plan.duplicadas?`\nID repetidos (se usó el primero): ${plan.duplicadas}`:''}\n\nLas celdas vacías no borran nada.\n¿Aplicar?`;
+    const msg=`Se van a corregir ${plan.cambios.length} venta(s):\n• ${nNom} nombre(s)\n• ${nCiu} ciudad(es)\n\nEjemplos:\n${ej}\n\nSin cambio: ${plan.sinCambio}${plan.noEncontradas?`\nNo encontradas: ${plan.noEncontradas}`:''}${plan.sinId?`\nRenglones sin ID ni folio: ${plan.sinId}`:''}${plan.duplicadas?`\nID repetidos (se usó el primero): ${plan.duplicadas}`:''}${plan.cambioDespues?`\nOmitidas porque la venta ya se había cambiado después de exportar: ${plan.cambioDespues}`:''}\n\nLas celdas vacías no borran nada.\n¿Aplicar?`;
     if(!confirm(msg)) return;
     mostrarProgreso('💾 Guardando correcciones...', `0 de ${plan.cambios.length}`);
     let batch=writeBatch(db), enBatch=0, hechas=0;
