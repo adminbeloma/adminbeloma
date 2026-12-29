@@ -5454,8 +5454,11 @@ function _palabraRara(w){
   const l=_sinAcentosRN(w).replace(/[^a-z]/g,'');
   if(l.length===0) return true;
   if(l.length===1) return false;                         // iniciales (A., Ñ)
+  if(/^(i{1,3}|iv|v|vi{1,3}|ix|x)$/.test(l)) return false; // números romanos (III, IV…)
   if(/(.)\1\1/.test(l)) return true;                       // aaa, xxx
-  if(/[^aeiouy]{5,}/.test(l)) return true;                 // 5 consonantes seguidas
+  if(/^[a-h]{6,}$/.test(l)) return true;                   // textos tapados por Mercado Libre (letras a–h revueltas)
+  if(l.length===8 && /[^aeiouy]{4,}/.test(l)) return true; // 8 letras al azar con muchas consonantes seguidas
+  if(/[^aeiouy]{8,}/.test(l)) return true;                 // 8 consonantes seguidas
   if(l.length>=5){ const v=(l.match(/[aeiouy]/g)||[]).length/l.length; if(v<0.12||v>0.85) return true; }
   if(RN_BASURA.test(l)) return true;
   return false;
@@ -5468,7 +5471,7 @@ function diagnosticarClienteCiudad(v){
   else {
     const palabras=nombre.split(/\s+/).filter(Boolean);
     const letras=nombre.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g,'');
-    if(/\d/.test(nombre) || /[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s.'’\-]/.test(nombre) || letras.length<3 || palabras.some(_palabraRara) || RN_BASURA.test(nn)) probs.push('nombreRaro');
+    if(/\d/.test(nombre) || /[^A-Za-zÀ-ÖØ-öø-ÿ\s.'’\-]/.test(nombre) || letras.length<3 || palabras.some(_palabraRara) || RN_BASURA.test(nn)) probs.push('nombreRaro');
     else if(palabras.length<2) probs.push('unaPalabra');
     if(letras.length>=4 && (nombre===nombre.toUpperCase() || nombre===nombre.toLowerCase())) probs.push('formato');
   }
