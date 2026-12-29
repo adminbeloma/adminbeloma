@@ -3378,6 +3378,10 @@ function resumenMLTexto(r, nOrdenes){
   if(omit.length) partes.push("Omitidos: "+omit.join(", "));
   const det = window._mlDetalle||{};
   if(Object.keys(det).length) partes.push("Detalle de omitidos: "+Object.entries(det).map(([k,n])=>`${k} ×${n}`).join(" | "));
+  const of_ = window._mlOmitidosFolios||[];
+  if(of_.length) partes.push("Ventas omitidas (folio · motivo · fecha límite): "+of_.slice(0,12).map(x=>`${x.folio} · ${x.motivo} (${x.detalle}) · ${x.limite}`).join(" | ")+(of_.length>12?` … y ${of_.length-12} más`:""));
+  const sf_ = window._mlSinFechaFolios||[];
+  if(sf_.length) partes.push("Incluidas sin fecha de colecta clara (pueden ser de otro día): "+sf_.slice(0,12).join(", "));
   const ojo = [];
   if(r.sinGenero) ojo.push(`${r.sinGenero} sin género (rojo)`);
   if(r.sinDescripcion) ojo.push(`${r.sinDescripcion} con descripción por revisar (naranja)`);
@@ -3409,10 +3413,10 @@ window.traerPedidosML = async function(){
     const dc = new Date(); if((document.getElementById("mlColectaDia")||{}).value !== "hoy") dc.setDate(dc.getDate()+1);
     const colecta = iso(dc);
     const todas = [];
-    window._mlOmitidos = {flex:0, otraFecha:0, noListos:0, otraLogistica:0}; window._mlFechaDesconocida = 0; window._mlDetalle = {};
+    window._mlOmitidos = {flex:0, otraFecha:0, noListos:0, otraLogistica:0}; window._mlFechaDesconocida = 0; window._mlDetalle = {}; window._mlOmitidosFolios = []; window._mlSinFechaFolios = [];
     // Un día de ventas a la vez (el servidor responde por lotes chicos para no pasarse del límite gratuito).
-    // Las ventas de los últimos 4 días cubren lo que aún espera colecta.
-    for(let atras = 3; atras >= 0; atras--){
+    // Se revisan las ventas de los últimos 11 días: hay ventas viejas cuya etiqueta se libera después y entran en la colecta de hoy.
+    for(let atras = 10; atras >= 0; atras--){
       const d = new Date(); d.setDate(d.getDate()-atras);
       const dia = iso(d);
       let offset = 0;
@@ -3426,6 +3430,8 @@ window.traerPedidosML = async function(){
         Object.keys(window._mlOmitidos).forEach(k=> window._mlOmitidos[k] += (data.omitidos&&data.omitidos[k])||0);
         window._mlFechaDesconocida += data.fechaDesconocida||0;
         Object.entries(data.omitidosDetalle||{}).forEach(([k,n])=>{ window._mlDetalle[k] = (window._mlDetalle[k]||0)+n; });
+        (data.omitidosFolios||[]).forEach(x=>window._mlOmitidosFolios.push(x));
+        (data.sinFechaFolios||[]).forEach(x=>window._mlSinFechaFolios.push(x));
         if(!data.hayMas) break;
         offset = data.siguienteOffset;
       }
