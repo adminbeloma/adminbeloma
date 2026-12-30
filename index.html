@@ -5887,6 +5887,8 @@ window.buscarVentasPorFecha = async function() {
     actualizarBotonCargarMasVentas();
   }
   renderVentas();
+  const _t=((document.getElementById('search-ventas')||{value:''}).value||'').trim();
+  if(_t.length>=2) asegurarHistorialParaBusqueda();
 };
 
 window.limpiarFiltrosVentas=async function(){
@@ -6446,8 +6448,9 @@ async function asegurarHistorialParaBusqueda(){
     if(_ventasBusq && _ventasBusq.key==='folio|'+txt && Date.now()-_ventasBusq.ts<60000) return;
     try{
       const snap=await getDocs(query(collection(db,'pl_ventas'),where('folio','==',txt)));
-      if(snap.docs.length){ _ventasBusq={key:'folio|'+txt,ts:Date.now(),lista:snap.docs.map(d=>d.data())}; renderVentas(); return; }
-    }catch(e){ console.error('Búsqueda por folio:',e); }
+      if(snap.docs.length){ _ventasBusq={key:'folio|'+txt,ts:Date.now(),lista:snap.docs.map(d=>d.data())}; toast('🔎 Folio encontrado en Firebase: '+snap.docs.length+' venta(s)'); renderVentas(); return; }
+      toast('🔎 Ningún documento tiene exactamente ese folio; busco en todo el historial…');
+    }catch(e){ console.error('Búsqueda por folio:',e); toast('⚠️ Error al buscar el folio: '+((e&&e.code)||'')+' '+((e&&e.message)||e)); }
   }
   if(_ventasBusq && _ventasBusq.key===key && Date.now()-_ventasBusq.ts<60000) return;
   if(_ventasBusqCargando) return;
