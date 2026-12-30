@@ -6440,6 +6440,15 @@ async function asegurarHistorialParaBusqueda(){
   const hasta=(document.getElementById('filter-venta-hasta')||{value:''}).value;
   const conRango=!!(desde&&hasta);
   const key=conRango?desde+'|'+hasta:'todo';
+  // Búsqueda por folio exacto: se pide solo esa venta a Firebase (1-2 lecturas) en vez de bajar todo el año
+  const txt=((document.getElementById('search-ventas')||{value:''}).value||'').trim();
+  if(/^\d{12,}$/.test(txt) || /^[A-Za-z]{1,3}-\d{3,}$/.test(txt)){
+    if(_ventasBusq && _ventasBusq.key==='folio|'+txt && Date.now()-_ventasBusq.ts<60000) return;
+    try{
+      const snap=await getDocs(query(collection(db,'pl_ventas'),where('folio','==',txt)));
+      if(snap.docs.length){ _ventasBusq={key:'folio|'+txt,ts:Date.now(),lista:snap.docs.map(d=>d.data())}; renderVentas(); return; }
+    }catch(e){ console.error('Búsqueda por folio:',e); }
+  }
   if(_ventasBusq && _ventasBusq.key===key && Date.now()-_ventasBusq.ts<60000) return;
   if(_ventasBusqCargando) return;
   _ventasBusqCargando=true;
@@ -6448,7 +6457,7 @@ async function asegurarHistorialParaBusqueda(){
   try{
     const lista=await obtenerVentasEnRango(conRango?desde:'',conRango?hasta:'');
     _ventasBusq={key,ts:Date.now(),lista};
-  }catch(e){ console.error('Búsqueda en historial:',e); toast('⚠️ No se pudo buscar en todo el historial; se busca solo en lo cargado'); }
+  }catch(e){ console.error('Búsqueda en historial:',e); toast('⚠️ No se pudo buscar en todo el historial ('+(e&&e.code==='resource-exhausted'?'se agotó la cuota diaria de Firebase':(e&&e.message)||'error')+'); solo se busca en lo cargado'); }
   finally{ _ventasBusqCargando=false; }
   renderVentas();
 }
