@@ -4741,6 +4741,7 @@ window.guardarVenta=async function(){
     facturas:(window._ventaFacturas||[]).map(f=>({...f})),
     facturaNumero:(document.getElementById('v-factura-num').value||'').trim(),
     ...(ventaOriginal&&ventaOriginal.devolucion?{devolucion:ventaOriginal.devolucion}:{}),
+    ...(ventaOriginal&&ventaOriginal.nombreVerificado?{nombreVerificado:ventaOriginal.nombreVerificado}:{}),
     tintaBlanca,tintaColor,costoTinta,
     metodoPago,lugDeposito,tipoTarjeta,bancoOrigen,
     pagoCon:metodoPago==='efectivo'?pagoCon:0,
@@ -5468,6 +5469,7 @@ function diagnosticarClienteCiudad(v){
   const nombre=String(v.cliente||'').trim();
   const nn=_sinAcentosRN(nombre);
   if(!nombre || nn==='—' || nn==='-' || RN_GENERICOS.includes(nn)) probs.push('sinNombre');
+  else if(v.nombreVerificado && _sinAcentosRN(v.nombreVerificado)===nn){ /* marcado por Felipe como nombre real */ }
   else {
     const palabras=nombre.split(/\s+/).filter(Boolean);
     const letras=nombre.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g,'');
@@ -5541,6 +5543,27 @@ window.revisarNombres=async function(modo){
   ocultarProgreso();
   renderRevisarNombres();
 };
+window.rnNombreReal=async function(id){
+  const fila=_rnCache.find(x=>x.v.id===id); if(!fila) return;
+  const nombre=String(fila.v.cliente||'').trim(); const clave=_sinAcentosRN(nombre);
+  const iguales=_rnCache.filter(x=>_sinAcentosRN(x.v.cliente)===clave && x.pr.some(k=>k==='nombreRaro'||k==='unaPalabra'||k==='formato'));
+  if(iguales.length>1 && !confirm(`Hay ${iguales.length} ventas con el nombre "${nombre}" en este reporte.\n\nAceptar = marcar las ${iguales.length} como nombre real.\nCancelar = no hacer nada.`)) return;
+  try{
+    const ahora=new Date().toISOString(); let batch=writeBatch(db), n=0;
+    for(const x of iguales){ batch.update(doc(db,'pl_ventas',x.v.id),{nombreVerificado:nombre,actualizado:ahora}); n++; if(n%400===0){ await batch.commit(); batch=writeBatch(db); } }
+    if(n%400) await batch.commit();
+    _ventasBusq=null;
+    iguales.forEach(x=>{
+      const nuevo={...x.v,nombreVerificado:nombre};
+      const iv=ventas.findIndex(v=>v.id===x.v.id); if(iv>=0) ventas[iv]={...ventas[iv],nombreVerificado:nombre};
+      if(_ventasExtra.has(x.v.id)) _ventasExtra.set(x.v.id,nuevo);
+      const i=_rnCache.findIndex(y=>y.v.id===x.v.id);
+      if(i>=0){ const pr=diagnosticarClienteCiudad(nuevo); if(pr.length) _rnCache[i]={v:nuevo,pr}; else _rnCache.splice(i,1); }
+    });
+    pintarResumenRN(); renderRevisarNombres();
+    toast(`✅ "${nombre}" marcado como nombre real (${n} venta${n>1?'s':''})`);
+  }catch(err){ console.error(err); toast('⚠️ No se pudo marcar: '+err.message); }
+};
 window.rnMostrarMas=function(n){ _rnLimite = n ? _rnLimite+n : 999999; renderRevisarNombres(); };
 function _rnFiltradas(){
   const tipo=document.getElementById('rn-tipo').value, canal=document.getElementById('rn-canal').value;
@@ -5566,10 +5589,10 @@ function _renderRevisarNombresInt(){
   document.getElementById('tabla-revisar-nombres').innerHTML=lista.slice(0,_rnLimite).map(({v,pr})=>`<tr>
     <td>${fmtFecha(v.fecha)}</td><td style="font-size:12px;">${esc(v.folio)||'—'}</td>
     <td>${esc(v.cliente)||'<span style="color:#b00;">(vacío)</span>'}</td>
-    <td style="font-size:12px;">${esc(v.ciudad)||'<span style="color:#b00;">(vacía)</span>'}</td>
+    <td style="font-size:12px;">${esc(v.ciudad)||(_sinAcentosRN(v.canal).startsWith('local')?'<span style="color:#666;">Mazatlán, Sinaloa (local)</span>':'<span style="color:#b00;">(vacía)</span>')}</td>
     <td>${esc(v.canal)||'—'}</td>
     <td style="font-size:11px;">${pr.map(k=>`<span style="display:inline-block;margin:1px 2px;padding:2px 7px;border-radius:10px;background:#fff1d6;border:1px solid #e8c77a;">${RN_ETIQ[k]}</span>`).join('')}</td>
-    <td><button class="btn btn-ghost btn-sm" onclick="openVentaModal('edit','${v.id}')">✏️ Corregir</button></td>
+    <td style="white-space:nowrap;">${pr.some(k=>k==='nombreRaro'||k==='unaPalabra'||k==='formato')?`<button class="btn btn-ghost btn-sm" title="Marcar este nombre como real: deja de salir en el reporte" onclick="rnNombreReal('${v.id}')">✔ Es real</button> `:''}<button class="btn btn-ghost btn-sm" onclick="openVentaModal('edit','${v.id}')">✏️ Corregir</button></td>
   </tr>`).join('')+(lista.length>_rnLimite?`<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);font-size:12px;padding:12px;">Se muestran ${_rnLimite} de ${lista.length}. <button class="btn btn-ghost btn-sm" onclick="rnMostrarMas(500)">➕ Mostrar 500 más</button> <button class="btn btn-ghost btn-sm" onclick="rnMostrarMas(0)">Mostrar todas</button></td></tr>`:'');
 }
 window.exportarRevisarNombres=function(){
