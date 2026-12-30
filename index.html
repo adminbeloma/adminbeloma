@@ -6467,9 +6467,11 @@ async function asegurarHistorialParaBusqueda(){
 
 window.renderVentas=function renderVentas(){
   const malo=fechaInvalidaEnFiltro(['filter-venta-desde','filter-venta-hasta']);
+  clearTimeout(window._tFechaMala);
   if(malo){
-    toast('⚠️ Esa fecha no existe (el mes no tiene ese día). Corrígela — por ejemplo 30/09.');
+    // Mientras se edita la fecha pieza por pieza (día, mes, año) pasa por estados falsos; solo se avisa si sigue mal un momento después
     malo.style.borderColor='var(--red, #c0392b)';
+    window._tFechaMala=setTimeout(()=>{ if(fechaInvalidaEnFiltro(['filter-venta-desde','filter-venta-hasta'])) toast('⚠️ Esa fecha no existe (el mes no tiene ese día). Corrígela — por ejemplo 30/09.'); },1800);
     return;
   }
   ['filter-venta-desde','filter-venta-hasta'].forEach(id=>{const e=document.getElementById(id); if(e) e.style.borderColor='';});
@@ -6478,12 +6480,15 @@ window.renderVentas=function renderVentas(){
   const canal=(document.getElementById('filter-canal')||{value:''}).value;
   const desde=(document.getElementById('filter-venta-desde')||{value:''}).value;
   const hasta=(document.getElementById('filter-venta-hasta')||{value:''}).value;
+  // Si se busca un folio completo, las fechas no importan: la venta se muestra donde esté
+  const esFolioExacto=/^\d{12,}$/.test(search)||/^[A-Za-z]{1,3}-\d{3,}$/.test(search);
+  if(desde&&hasta&&desde>hasta&&!esFolioExacto){ toast('⚠️ La fecha "Desde" es posterior a "Hasta" — por eso no sale nada. Corrige el rango.'); }
   // Si hay fechas pero no texto de búsqueda, mostrar todo en ese rango
   let lista=ventasBaseParaBusqueda(tokens.length>0).filter(v=>{
     const ms=!tokens.length||(()=>{ const t=textoBuscableVenta(v); return tokens.every(k=>t.includes(k)); })();
     const mc=!canal||v.canal===canal;
-    const md=!desde||v.fecha>=desde;
-    const mh=!hasta||v.fecha<=hasta;
+    const md=esFolioExacto||!desde||v.fecha>=desde;
+    const mh=esFolioExacto||!hasta||v.fecha<=hasta;
     return ms&&mc&&md&&mh;
   }).sort((a,b)=>b.fecha>a.fecha?1:-1);
   const tbody=document.getElementById('tabla-ventas');
